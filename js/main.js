@@ -1,0 +1,1121 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { SHAPES, buildShapeGeometry, paramsFor, loadFont, hasFont } from './shapes.js';
+import { combine, bakeGeometry } from './csg.js';
+import { openScribble, MM_PER_PX } from './scribble.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const DEG = 180 / Math.PI;
+const WORKPLANE = 200; // mm
+const STORAGE_KEY = 'blockwork:autosave';
+const COLORS = ['#e4572e', '#f3a712', '#fdd835', '#43a047', '#00897b', '#1e88e5',
+  '#3949ab', '#5e35b1', '#d81b60', '#795548', '#9e9e9e', '#fafafa', '#212121'];
+
+// ---------------------------------------------------------------- renderer & scene
+const viewport = $('#viewport');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+viewport.appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.className = 'label-layer';
+viewport.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf3f6fa);
+
+const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 6000);
+camera.position.set(150, 170, 230);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a97a6, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(120, 260, 90);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -180, right: 180, top: 180, bottom: -180, near: 10, far: 700 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.7);
+fill.position.set(-160, 90, -120);
+scene.add(fill);
+
+// Workplane with a 1 mm / 10 mm grid.
+const workplane = new THREE.Mesh(
+  new THREE.PlaneGeometry(WORKPLANE, WORKPLANE).rotateX(-Math.PI / 2),
+  new THREE.MeshStandardMaterial({ color: 0xdbe8f5, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+);
+workplane.receiveShadow = true;
+scene.add(workplane);
+const minorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE, 0xb9cde2, 0xb9cde2);
+minorGrid.material.transparent = true;
+minorGrid.material.opacity = 0.45;
+const majorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE / 10, 0x7fa3c8, 0x7fa3c8);
+minorGrid.position.y = majorGrid.position.y = 0.01;
+scene.add(minorGrid, majorGrid);
+
+const world = new THREE.Group(); // every user object lives here
+scene.add(world);
+
+// ---------------------------------------------------------------- controls
+// Our pointer handler is registered first so it can stop the camera from
+// orbiting when the user grabs a shape.
+renderer.domElement.addEventListener('pointerdown', onPointerDown);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+controls.screenSpacePanning = true;
+
+const gizmo = new TransformControls(camera, renderer.domElement);
+gizmo.setSize(0.85);
+gizmo.setSpace('world');
+gizmo.setRotationSnap(THREE.MathUtils.degToRad(15));
+scene.add(gizmo.getHelper());
+gizmo.addEventListener('dragging-changed', (e) => { controls.enabled = !e.value; });
+gizmo.addEventListener('objectChange', () => {
+  const o = gizmo.object;
+  if (o && gizmo.mode === 'scale') {
+    for (const a of ['x', 'y', 'z']) if (Math.abs(o.scale[a]) < 0.1) o.scale[a] = 0.1 * (Math.sign(o.scale[a]) || 1);
+  }
+  updateInspector();
+});
+gizmo.addEventListener('mouseUp', () => commit());
+
+let gizmoMode = 'translate';
+
+// ---------------------------------------------------------------- helpers
+const snapStep = () => Number($('#snap').value);
+const snap = (v) => { const s = snapStep(); return s ? Math.round(v / s) * s : v; };
+const round = (v) => Math.round(v * 1e5) / 1e5;
+const fmt = (v) => String(Math.round(v * 100) / 100);
+
+function bottomOf(o) {
+  o.updateMatrixWorld();
+  return new THREE.Box3().setFromObject(o, true).min.y;
+}
+function keepBottom(o, fn) {
+  const before = bottomOf(o);
+  fn();
+  o.position.y += before - bottomOf(o);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function download(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const safeName = () => ($('#doc-name').value.trim() || 'design').replace(/[^\w\- ]+/g, '').replace(/\s+/g, '-');
+
+// ---------------------------------------------------------------- objects
+let nextId = 1;
+const groupCache = new Map();
+
+function makeMaterial(u) {
+  return u.hole
+    ? new THREE.MeshStandardMaterial({ color: 0x8f9aa6, transparent: true, opacity: 0.38, depthWrite: false, roughness: 0.8 })
+    : new THREE.MeshStandardMaterial({ color: u.color, roughness: 0.5, metalness: 0.04 });
+}
+
+const cacheKey = (children) => JSON.stringify(children, (k, v) => (k === 'id' || k === 'color' ? undefined : v))
+  + (JSON.stringify(children).includes('"text"') && hasFont() ? ':font' : '');
+
+function groupGeometry(children) {
+  const key = cacheKey(children);
+  if (!groupCache.has(key)) {
+    const res = combine(children.map((c) => ({
+      geometry: geometryFor(c),
+      matrix: new THREE.Matrix4().fromArray(c.matrix),
+      hole: c.hole,
+    })));
+    groupCache.set(key, res);
+    if (groupCache.size > 300) groupCache.delete(groupCache.keys().next().value);
+  }
+  return groupCache.get(key);
+}
+
+function geometryFor(state) {
+  return state.type === 'group' ? groupGeometry(state.children).geometry : buildShapeGeometry(state.type, state.params).geometry;
+}
+
+/** Create a mesh from a plain, JSON-friendly description. */
+function makeObject(state) {
+  const s = structuredClone(state);
+  const mesh = new THREE.Mesh(geometryFor(s), makeMaterial(s));
+  new THREE.Matrix4().fromArray(s.matrix).decompose(mesh.position, mesh.quaternion, mesh.scale);
+  const id = s.id ?? nextId;
+  nextId = Math.max(nextId, id + 1);
+  mesh.userData = { id, type: s.type, color: s.color, hole: !!s.hole };
+  if (s.params) mesh.userData.params = s.params;
+  if (s.children) mesh.userData.children = s.children;
+  mesh.castShadow = !s.hole;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Plain description of a mesh (what gets saved, undone and copied). */
+function stateOf(o) {
+  o.updateMatrix();
+  const u = o.userData;
+  const s = { id: u.id, type: u.type, color: u.color, hole: u.hole, matrix: o.matrix.toArray().map(round) };
+  if (u.params) s.params = structuredClone(u.params);
+  if (u.children) s.children = structuredClone(u.children);
+  return s;
+}
+
+function refreshLook(o) {
+  o.material.dispose();
+  o.material = makeMaterial(o.userData);
+  o.castShadow = !o.userData.hole;
+  if (selection.has(o)) o.material.emissive.setHex(0x14304d);
+}
+
+function removeObject(o) {
+  world.remove(o);
+  o.material.dispose();
+}
+
+// ---------------------------------------------------------------- selection
+const selection = new Set();
+const boxHelpers = new Map();
+
+function select(list, { add = false } = {}) {
+  if (!add) selection.clear();
+  for (const o of list) selection.add(o);
+  refreshSelection();
+}
+
+function toggleSelect(o) {
+  selection.has(o) ? selection.delete(o) : selection.add(o);
+  refreshSelection();
+}
+
+function refreshSelection() {
+  for (const o of [...selection]) if (o.parent !== world) selection.delete(o);
+  for (const [o, h] of boxHelpers) {
+    if (!selection.has(o)) { scene.remove(h); h.dispose(); boxHelpers.delete(o); }
+  }
+  for (const o of selection) {
+    if (!boxHelpers.has(o)) {
+      const h = new THREE.BoxHelper(o, 0x1e88e5);
+      scene.add(h);
+      boxHelpers.set(o, h);
+    }
+  }
+  for (const o of world.children) o.material.emissive.setHex(selection.has(o) ? 0x14304d : 0);
+  if (selection.size === 1) {
+    gizmo.attach([...selection][0]);
+    gizmo.setMode(gizmoMode);
+  } else {
+    gizmo.detach();
+  }
+  updateInspector();
+  updateToolbar();
+}
+
+// ---------------------------------------------------------------- history & persistence
+const undoStack = [];
+const redoStack = [];
+let current = null;
+
+function sceneState() {
+  return { app: 'blockwork', version: 1, name: $('#doc-name').value, objects: world.children.map(stateOf) };
+}
+
+function loadState(data, selectIds = []) {
+  if (!data || !Array.isArray(data.objects)) throw new Error('Not a Blockwork design');
+  gizmo.detach();
+  selection.clear();
+  for (const o of [...world.children]) removeObject(o);
+  for (const s of data.objects) world.add(makeObject(s));
+  if (typeof data.name === 'string') $('#doc-name').value = data.name;
+  select(world.children.filter((o) => selectIds.includes(o.userData.id)));
+  $('#empty-hint').hidden = world.children.length > 0;
+}
+
+function commit() {
+  const json = JSON.stringify(sceneState());
+  $('#empty-hint').hidden = world.children.length > 0;
+  if (json === current) return;
+  if (current !== null) undoStack.push(current);
+  if (undoStack.length > 150) undoStack.shift();
+  redoStack.length = 0;
+  current = json;
+  try { localStorage.setItem(STORAGE_KEY, json); } catch { /* storage unavailable */ }
+  updateToolbar();
+}
+
+const selectedIds = () => [...selection].map((o) => o.userData.id);
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(current);
+  current = undoStack.pop();
+  loadState(JSON.parse(current), selectedIds());
+  try { localStorage.setItem(STORAGE_KEY, current); } catch { /* ignore */ }
+  updateToolbar();
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(current);
+  current = redoStack.pop();
+  loadState(JSON.parse(current), selectedIds());
+  try { localStorage.setItem(STORAGE_KEY, current); } catch { /* ignore */ }
+  updateToolbar();
+}
+
+// ---------------------------------------------------------------- picking & dragging
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+
+function setRay(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+}
+
+function pick(clientX, clientY) {
+  setRay(clientX, clientY);
+  return raycaster.intersectObjects(world.children, false)[0] ?? null;
+}
+
+let press = null;
+
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+  if (ruler.active) { press = { x: e.clientX, y: e.clientY, hit: null, ruler: true }; return; }
+  if (gizmo.object && gizmo.axis) { controls.enabled = false; return; }
+  const hit = pick(e.clientX, e.clientY);
+  press = { x: e.clientX, y: e.clientY, hit, moved: false };
+  if (!hit) return;
+  const obj = hit.object;
+  if (e.shiftKey) { toggleSelect(obj); press.hit = null; controls.enabled = false; return; }
+  if (!selection.has(obj)) select([obj]);
+  controls.enabled = false;
+  press.plane = new THREE.Plane(V(0, 1, 0), -hit.point.y);
+  press.start = hit.point.clone();
+  press.origins = [...selection].map((o) => [o, o.position.clone()]);
+  renderer.domElement.setPointerCapture(e.pointerId);
+}
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (press?.origins) {
+    setRay(e.clientX, e.clientY);
+    const p = V();
+    if (!raycaster.ray.intersectPlane(press.plane, p)) return;
+    const dx = snap(p.x - press.start.x);
+    const dz = snap(p.z - press.start.z);
+    for (const [o, orig] of press.origins) o.position.set(orig.x + dx, orig.y, orig.z + dz);
+    if (dx || dz) press.moved = true;
+    updateInspector();
+    return;
+  }
+  if (ruler.active) { if (!press) rulerHover(e.clientX, e.clientY); return; }
+  if (!press && e.pointerType === 'mouse') {
+    renderer.domElement.style.cursor = gizmo.axis ? '' : pick(e.clientX, e.clientY) ? 'move' : '';
+  }
+});
+
+addEventListener('pointerup', (e) => {
+  if (press) {
+    if (press.origins && press.moved) commit();
+    const still = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5;
+    if (press.ruler) { if (still && e.target === renderer.domElement) rulerClick(e.clientX, e.clientY); }
+    else if (!press.hit && still && !e.shiftKey && e.target === renderer.domElement) select([]);
+  }
+  press = null;
+  if (!gizmo.dragging) controls.enabled = true;
+});
+
+// ---------------------------------------------------------------- adding shapes
+function placementPoint(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const dropped = clientX != null; // dropped shapes can land on other shapes; clicked ones go on the workplane
+  if (!dropped) { clientX = r.left + r.width / 2; clientY = r.top + r.height / 2; }
+  setRay(clientX, clientY);
+  const targets = dropped ? [...world.children.filter((o) => !o.userData.hole), workplane] : [workplane];
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  if (hit) return hit.point;
+  const p = V();
+  return raycaster.ray.intersectPlane(new THREE.Plane(V(0, 1, 0), 0), p) ? p : V();
+}
+
+async function addShape(key, clientX, clientY) {
+  const def = SHAPES[key];
+  const type = def.base ?? key;
+  let params = def.params ? structuredClone(def.params) : undefined;
+  const size = V(...def.size);
+  if (def.special === 'scribble') {
+    params = await openScribble();
+    if (!params) return;
+    const n = buildShapeGeometry('scribble', params).natural;
+    size.x = n.x * MM_PER_PX;
+    size.z = n.z * MM_PER_PX;
+  } else if (def.fitWidth) {
+    const n = buildShapeGeometry(type, params).natural;
+    size.x = (size.z * n.x) / n.z;
+  }
+  const p = placementPoint(clientX, clientY);
+  const position = V(snap(p.x), p.y + size.y / 2, snap(p.z));
+  const matrix = new THREE.Matrix4().compose(position, new THREE.Quaternion(), size).toArray();
+  const color = def.color ?? COLORS[(nextId * 5) % COLORS.length];
+  const o = makeObject({ type, color, hole: !!def.hole, params, matrix });
+  world.add(o);
+  select([o]);
+  commit();
+}
+
+// ---------------------------------------------------------------- editing operations
+function deleteSelected() {
+  if (!selection.size) return;
+  for (const o of selection) removeObject(o);
+  select([]);
+  commit();
+}
+
+let clipboard = null;
+function copySelected() {
+  if (!selection.size) return;
+  clipboard = [...selection].map(stateOf);
+  toast(`Copied ${clipboard.length} shape${clipboard.length > 1 ? 's' : ''}`);
+}
+
+function paste(states = clipboard, offset = 10) {
+  if (!states?.length) return;
+  const added = states.map((s) => {
+    const copy = structuredClone(s);
+    delete copy.id;
+    const m = new THREE.Matrix4().fromArray(copy.matrix);
+    m.premultiply(new THREE.Matrix4().makeTranslation(offset, 0, offset));
+    copy.matrix = m.toArray();
+    const o = makeObject(copy);
+    world.add(o);
+    return o;
+  });
+  select(added);
+  commit();
+}
+
+const duplicate = () => paste([...selection].map(stateOf));
+
+function groupSelected() {
+  const objs = [...selection];
+  if (objs.length < 2) { toast('Select two or more shapes to group'); return; }
+  const items = objs.map((o) => { o.updateMatrix(); return { geometry: o.geometry, matrix: o.matrix.clone(), hole: o.userData.hole }; });
+  let res;
+  try { res = combine(items); } catch (err) { console.error(err); toast('Could not combine these shapes'); return; }
+  const bb = res.geometry.boundingBox;
+  if (!bb || bb.isEmpty()) { toast('The holes remove everything; nothing left to group'); return; }
+  const size = bb.getSize(V()).max(V(0.01, 0.01, 0.01));
+  const frame = new THREE.Matrix4().compose(bb.getCenter(V()), new THREE.Quaternion(), size);
+  const inv = frame.clone().invert();
+  res.geometry.applyMatrix4(inv);
+  res.geometry.computeBoundingBox();
+  res.geometry.computeBoundingSphere();
+  const children = objs.map((o) => {
+    const s = stateOf(o);
+    s.matrix = inv.clone().multiply(o.matrix).toArray().map(round);
+    return s;
+  });
+  groupCache.set(cacheKey(children), res);
+  const lead = objs.find((o) => !o.userData.hole) ?? objs[0];
+  for (const o of objs) removeObject(o);
+  const g = makeObject({ type: 'group', color: lead.userData.color, hole: res.hole, children, matrix: frame.toArray() });
+  world.add(g);
+  select([g]);
+  commit();
+}
+
+function ungroupSelected() {
+  const groups = [...selection].filter((o) => o.userData.type === 'group');
+  if (!groups.length) { toast('Select a group to ungroup'); return; }
+  const added = [];
+  for (const g of groups) {
+    g.updateMatrix();
+    for (const c of g.userData.children) {
+      const s = structuredClone(c);
+      delete s.id;
+      s.matrix = g.matrix.clone().multiply(new THREE.Matrix4().fromArray(c.matrix)).toArray();
+      const o = makeObject(s);
+      world.add(o);
+      added.push(o);
+    }
+    removeObject(g);
+  }
+  select(added);
+  commit();
+}
+
+function setHole(hole) {
+  if (!selection.size) return;
+  for (const o of selection) { o.userData.hole = hole; refreshLook(o); }
+  updateInspector();
+  commit();
+}
+
+function setColor(color) {
+  for (const o of selection) {
+    o.userData.color = color;
+    if (o.userData.hole) { o.userData.hole = false; }
+    refreshLook(o);
+  }
+  updateInspector();
+  commit();
+}
+
+function dropToPlane() {
+  for (const o of selection) o.position.y -= bottomOf(o);
+  updateInspector();
+  commit();
+}
+
+function mirror(axis) {
+  for (const o of selection) keepBottom(o, () => { o.scale[axis] *= -1; });
+  updateInspector();
+  commit();
+}
+
+function nudge(key, big) {
+  const step = (snapStep() || 1) * (big ? 10 : 1);
+  const f = V();
+  camera.getWorldDirection(f);
+  f.y = 0;
+  if (Math.abs(f.x) > Math.abs(f.z)) f.set(Math.sign(f.x), 0, 0); else f.set(0, 0, Math.sign(f.z) || -1);
+  const right = V(-f.z, 0, f.x);
+  const d = { ArrowUp: f, ArrowDown: f.clone().negate(), ArrowRight: right, ArrowLeft: right.clone().negate() }[key];
+  for (const o of selection) o.position.addScaledVector(d, step);
+  updateInspector();
+  commit();
+}
+
+function raise(dir, big) {
+  const step = (snapStep() || 1) * (big ? 10 : 1);
+  for (const o of selection) o.position.y += dir * step;
+  updateInspector();
+  commit();
+}
+
+
+// ---------------------------------------------------------------- align & distribute
+const worldBox = (o) => { o.updateMatrixWorld(); return new THREE.Box3().setFromObject(o, true); };
+
+/** Line up the selected shapes. axis is a three.js axis; where: -1 = min side, 0 = centre, 1 = max side. */
+function alignSelected(axis, where) {
+  const objs = [...selection];
+  if (objs.length < 2) return;
+  const boxes = objs.map(worldBox);
+  const all = boxes.reduce((a, b) => a.clone().union(b));
+  const edge = (b) => (where < 0 ? b.min[axis] : where > 0 ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2);
+  const target = edge(all);
+  objs.forEach((o, i) => { o.position[axis] += target - edge(boxes[i]); });
+  updateInspector();
+  commit();
+}
+
+/** Space the selected shapes so the gaps between them are equal. */
+function distributeSelected(axis) {
+  const objs = [...selection];
+  if (objs.length < 3) { toast('Select three or more shapes to space evenly'); return; }
+  const items = objs.map((o) => ({ o, b: worldBox(o) }))
+    .sort((p, q) => (p.b.min[axis] + p.b.max[axis]) - (q.b.min[axis] + q.b.max[axis]));
+  const span = items.at(-1).b.max[axis] - items[0].b.min[axis];
+  const widths = items.reduce((t, { b }) => t + (b.max[axis] - b.min[axis]), 0);
+  const gap = (span - widths) / (items.length - 1);
+  let cursor = items[0].b.min[axis];
+  for (const { o, b } of items) {
+    o.position[axis] += cursor - b.min[axis];
+    cursor += b.max[axis] - b.min[axis] + gap;
+  }
+  updateInspector();
+  commit();
+}
+
+// ---------------------------------------------------------------- dimension labels
+function makeLabel(className) {
+  const el = document.createElement('div');
+  el.className = className;
+  const obj = new CSS2DObject(el);
+  obj.visible = false;
+  scene.add(obj);
+  return obj;
+}
+const dimLabels = { w: makeLabel('dim-label'), l: makeLabel('dim-label'), h: makeLabel('dim-label') };
+
+function updateDimensions() {
+  const o = selection.size === 1 ? [...selection][0] : null;
+  for (const l of Object.values(dimLabels)) l.visible = !!o;
+  if (!o) return;
+  const b = worldBox(o);
+  const size = b.getSize(V());
+  const c = b.getCenter(V());
+  dimLabels.w.position.set(c.x, b.min.y, b.max.z);
+  dimLabels.l.position.set(b.max.x, b.min.y, c.z);
+  dimLabels.h.position.set(b.max.x, c.y, b.max.z);
+  dimLabels.w.element.textContent = `${fmt(size.x)}`;
+  dimLabels.l.element.textContent = `${fmt(size.z)}`;
+  dimLabels.h.element.textContent = `${fmt(size.y)}`;
+}
+
+// ---------------------------------------------------------------- ruler
+const ruler = { active: false, start: null, preview: null, list: [] };
+const RULER_COLOR = 0xff5722;
+const dotGeometry = new THREE.SphereGeometry(1, 16, 10);
+const rulerMaterial = new THREE.MeshBasicMaterial({ color: RULER_COLOR, depthTest: false });
+const hoverDot = new THREE.Mesh(dotGeometry, rulerMaterial);
+hoverDot.renderOrder = 1000;
+hoverDot.visible = false;
+scene.add(hoverDot);
+
+function createMeasurement() {
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([V(), V()]),
+    new THREE.LineBasicMaterial({ color: RULER_COLOR, depthTest: false }),
+  );
+  const a = new THREE.Mesh(dotGeometry, rulerMaterial);
+  const b = new THREE.Mesh(dotGeometry, rulerMaterial);
+  line.renderOrder = a.renderOrder = b.renderOrder = 1000;
+  const el = document.createElement('div');
+  el.className = 'measure-label';
+  const label = new CSS2DObject(el);
+  const group = new THREE.Group();
+  group.add(line, a, b, label);
+  scene.add(group);
+  const m = {
+    group, dots: [a, b],
+    set(p, q) {
+      line.geometry.setFromPoints([p, q]);
+      a.position.copy(p);
+      b.position.copy(q);
+      label.position.copy(p).add(q).multiplyScalar(0.5);
+      const d = q.clone().sub(p);
+      el.innerHTML = `<b>${fmt(d.length())} mm</b><small>X ${fmt(Math.abs(d.x))} · Y ${fmt(Math.abs(d.z))} · Z ${fmt(Math.abs(d.y))}</small>`
+        + '<button title="Remove this measurement" aria-label="Remove">×</button>';
+      el.querySelector('button').onclick = () => removeMeasurement(m);
+    },
+    dispose() {
+      el.remove(); // CSS2D labels are not removed from the page automatically
+      scene.remove(group);
+      line.geometry.dispose();
+      line.material.dispose();
+    },
+  };
+  return m;
+}
+
+function removeMeasurement(m) {
+  m.dispose();
+  ruler.list = ruler.list.filter((x) => x !== m);
+  if (ruler.preview === m) { ruler.preview = null; ruler.start = null; }
+}
+
+/** Point under the mouse for measuring: snaps to grid on the workplane and to nearby corners on shapes. */
+function rulerPoint(clientX, clientY) {
+  setRay(clientX, clientY);
+  const hit = raycaster.intersectObjects([...world.children, workplane], false)[0];
+  if (!hit) return null;
+  let p = hit.point.clone();
+  if (hit.object === workplane) {
+    p.set(snap(p.x), 0, snap(p.z));
+  } else if (hit.face) {
+    const o = hit.object;
+    const pos = o.geometry.attributes.position;
+    let best = null;
+    let bestD = Infinity;
+    for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
+      const v = V().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      const d = v.distanceTo(p);
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    if (bestD < camera.position.distanceTo(p) * 0.03) p = best;
+  }
+  return p;
+}
+
+function setRuler(on) {
+  ruler.active = on;
+  if (!on) {
+    for (const m of [...ruler.list]) removeMeasurement(m);
+    if (ruler.preview) removeMeasurement(ruler.preview);
+    ruler.start = null;
+    hoverDot.visible = false;
+  } else {
+    select([]);
+  }
+  $('[data-action="ruler"]').classList.toggle('active', on);
+  renderer.domElement.style.cursor = on ? 'crosshair' : '';
+  updateToolbar();
+}
+
+function rulerClick(clientX, clientY) {
+  const p = rulerPoint(clientX, clientY);
+  if (!p) return;
+  if (!ruler.start) {
+    ruler.start = p;
+    ruler.preview = createMeasurement();
+    ruler.preview.set(p, p);
+  } else {
+    ruler.preview.set(ruler.start, p);
+    ruler.list.push(ruler.preview);
+    ruler.preview = null;
+    ruler.start = null;
+  }
+}
+
+function rulerHover(clientX, clientY) {
+  const p = rulerPoint(clientX, clientY);
+  hoverDot.visible = !!p;
+  if (!p) return;
+  hoverDot.position.copy(p);
+  if (ruler.start) ruler.preview.set(ruler.start, p);
+}
+
+function scaleRulerDots() {
+  const dots = [hoverDot, ...[...ruler.list, ruler.preview].filter(Boolean).flatMap((m) => m.dots)];
+  for (const d of dots) d.scale.setScalar(camera.position.distanceTo(d.position) * 0.004);
+}
+
+// ---------------------------------------------------------------- files
+function newDesign() {
+  if (world.children.length && !confirm('Start a new design? Anything you have not saved to a file will be cleared.')) return;
+  loadState({ objects: [], name: 'Untitled design' });
+  commit();
+  fitView();
+}
+
+function saveDesign() {
+  const blob = new Blob([JSON.stringify(sceneState())], { type: 'application/json' });
+  download(blob, `${safeName()}.blockwork.json`);
+}
+
+$('#file-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    loadState(JSON.parse(await file.text()));
+    commit();
+    fitView();
+    toast(`Opened ${file.name}`);
+  } catch (err) {
+    console.error(err);
+    toast('That file is not a Blockwork design');
+  }
+});
+
+function exportSTL(onlySelected) {
+  const objs = (onlySelected ? [...selection] : world.children).filter((o) => !o.userData.hole);
+  if (!objs.length) { toast(onlySelected ? 'Select some solid shapes first' : 'Nothing to export yet'); return; }
+  const zUp = new THREE.Matrix4().makeRotationX(Math.PI / 2); // 3D printers use Z as "up"
+  const group = new THREE.Group();
+  for (const o of objs) {
+    o.updateMatrixWorld();
+    group.add(new THREE.Mesh(bakeGeometry(o.geometry, zUp.clone().multiply(o.matrixWorld))));
+  }
+  group.updateMatrixWorld(true);
+  const data = new STLExporter().parse(group, { binary: true });
+  download(new Blob([data], { type: 'model/stl' }), `${safeName()}.stl`);
+  group.children.forEach((m) => m.geometry.dispose());
+}
+
+function exportPNG() {
+  const hidden = [gizmo.getHelper(), ...boxHelpers.values(), hoverDot];
+  hidden.forEach((h) => { h.userData.wasVisible = h.visible; h.visible = false; });
+  renderer.render(scene, camera);
+  renderer.domElement.toBlob((blob) => download(blob, `${safeName()}.png`));
+  hidden.forEach((h) => { h.visible = h.userData.wasVisible; });
+}
+
+// ---------------------------------------------------------------- camera views
+function fitView(objs = world.children, dir) {
+  const box = new THREE.Box3();
+  objs.forEach((o) => box.expandByObject(o));
+  if (box.isEmpty()) box.set(V(-60, 0, -60), V(60, 20, 60));
+  const center = box.getCenter(V());
+  const radius = Math.max(box.getSize(V()).length() / 2, 15);
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
+  const d = dir ?? camera.position.clone().sub(controls.target).normalize();
+  camera.position.copy(center).addScaledVector(d, dist);
+  controls.target.copy(center);
+  controls.update();
+}
+
+const views = {
+  home: () => fitView(world.children, V(0.5, 0.62, 0.72).normalize()),
+  focus: () => fitView(selection.size ? [...selection] : world.children),
+  top: () => fitView(world.children, V(0, 1, 0.0001).normalize()),
+  front: () => fitView(world.children, V(0, 0.08, 1).normalize()),
+  side: () => fitView(world.children, V(1, 0.08, 0).normalize()),
+};
+
+// ---------------------------------------------------------------- inspector
+const fields = {
+  'size-w': [(o) => Math.abs(o.scale.x), (o, v) => keepBottom(o, () => { o.scale.x = Math.sign(o.scale.x) * v; })],
+  'size-l': [(o) => Math.abs(o.scale.z), (o, v) => keepBottom(o, () => { o.scale.z = Math.sign(o.scale.z) * v; })],
+  'size-h': [(o) => Math.abs(o.scale.y), (o, v) => keepBottom(o, () => { o.scale.y = Math.sign(o.scale.y) * v; })],
+  'pos-x': [(o) => o.position.x, (o, v) => { o.position.x = v; }],
+  'pos-y': [(o) => -o.position.z, (o, v) => { o.position.z = -v; }],
+  'pos-z': [(o) => bottomOf(o), (o, v) => { o.position.y += v - bottomOf(o); }],
+  'rot-x': [(o) => o.rotation.x * DEG, (o, v) => keepBottom(o, () => { o.rotation.x = v / DEG; })],
+  'rot-y': [(o) => -o.rotation.z * DEG, (o, v) => keepBottom(o, () => { o.rotation.z = -v / DEG; })],
+  'rot-z': [(o) => o.rotation.y * DEG, (o, v) => { o.rotation.y = v / DEG; }],
+};
+
+const swatchBox = $('#swatches');
+for (const c of COLORS) {
+  const b = document.createElement('button');
+  b.style.background = c;
+  b.title = c;
+  b.dataset.color = c;
+  b.addEventListener('click', () => setColor(c));
+  swatchBox.appendChild(b);
+}
+$('#color').addEventListener('input', (e) => {
+  for (const o of selection) { o.userData.color = e.target.value; o.userData.hole = false; refreshLook(o); }
+});
+$('#color').addEventListener('change', (e) => setColor(e.target.value));
+$('#btn-solid').addEventListener('click', () => setHole(false));
+$('#btn-hole').addEventListener('click', () => setHole(true));
+
+for (const input of $$('[data-field]')) {
+  input.addEventListener('change', () => {
+    const o = [...selection][0];
+    const v = parseFloat(input.value);
+    if (!o || !Number.isFinite(v)) { updateInspector(); return; }
+    const isSize = input.dataset.field.startsWith('size');
+    fields[input.dataset.field][1](o, isSize ? Math.max(0.1, v) : v);
+    o.updateMatrixWorld();
+    updateInspector();
+    commit();
+  });
+}
+
+/** Change a shape's settings (teeth, sides, text, drawing...) and rebuild it. */
+function applyParams(o, patch) {
+  const type = o.userData.type;
+  const before = buildShapeGeometry(type, o.userData.params).natural;
+  o.userData.params = { ...(o.userData.params ?? {}), ...patch };
+  const { geometry, natural } = buildShapeGeometry(type, o.userData.params);
+  keepBottom(o, () => {
+    o.geometry = geometry;
+    if (SHAPES[type]?.fitWidth) {
+      // Keep the same millimetres per unit so letters / drawings keep their scale.
+      const k = Math.abs(o.scale.z) / before.z;
+      o.scale.x = (Math.sign(o.scale.x) || 1) * k * natural.x;
+      o.scale.z = (Math.sign(o.scale.z) || 1) * k * natural.z;
+    }
+  });
+}
+
+let paramOwner = null;
+function renderParamFields(o) {
+  const box = $('#param-rows');
+  const spec = o ? SHAPES[o.userData.type]?.spec ?? [] : [];
+  box.hidden = !spec.length;
+  if (paramOwner === o && box.dataset.type === o?.userData.type) {
+    // Same object: only refresh values that are not being typed in.
+    for (const input of box.querySelectorAll('input')) {
+      if (document.activeElement !== input) input.value = paramsFor(o.userData.type, o.userData.params)[input.dataset.param];
+    }
+    return;
+  }
+  paramOwner = o;
+  box.dataset.type = o?.userData.type ?? '';
+  box.innerHTML = '';
+  if (!o) return;
+  const values = paramsFor(o.userData.type, o.userData.params);
+  for (const f of spec) {
+    const label = document.createElement('label');
+    label.textContent = f.label;
+    const input = document.createElement('input');
+    input.dataset.param = f.key;
+    input.value = values[f.key];
+    if (f.type === 'number') Object.assign(input, { type: 'number', min: f.min, max: f.max, step: f.step });
+    else input.maxLength = 60;
+    input.addEventListener('change', () => {
+      let v = input.value;
+      if (f.type === 'number') {
+        v = Math.round(Math.min(f.max, Math.max(f.min, parseFloat(v))) / f.step) * f.step;
+        if (!Number.isFinite(v)) { input.value = values[f.key]; return; }
+        input.value = v;
+      }
+      applyParams(o, { [f.key]: v });
+      updateInspector();
+      commit();
+    });
+    label.appendChild(input);
+    box.appendChild(label);
+  }
+}
+
+$('#btn-edit-scribble').addEventListener('click', async () => {
+  const o = [...selection][0];
+  if (!o || o.userData.type !== 'scribble') return;
+  const params = await openScribble(o.userData.params);
+  if (!params || !o.parent) return;
+  applyParams(o, params);
+  updateInspector();
+  commit();
+});
+
+function updateInspector() {
+  const objs = [...selection];
+  const one = objs.length === 1 ? objs[0] : null;
+  $('#insp-empty').hidden = objs.length > 0;
+  $('#insp-body').hidden = objs.length === 0;
+  if (!objs.length) { $('#insp-title').textContent = 'Nothing selected'; renderParamFields(null); updateDimensions(); return; }
+  const label = (o) => (o.userData.type === 'group' ? 'Group' : SHAPES[o.userData.type]?.label ?? o.userData.type);
+  $('#insp-title').textContent = one ? `${label(one)}${one.userData.hole ? ' (hole)' : ''}` : `${objs.length} shapes selected`;
+
+  const allHoles = objs.every((o) => o.userData.hole);
+  const allSolid = objs.every((o) => !o.userData.hole);
+  $('#btn-hole').classList.toggle('active', allHoles);
+  $('#btn-solid').classList.toggle('active', allSolid);
+  $('#color-row').classList.toggle('disabled', allHoles);
+  const color = objs[0].userData.color;
+  $('#color').value = color;
+  for (const b of swatchBox.children) b.classList.toggle('active', allSolid && objs.every((o) => o.userData.color === b.dataset.color));
+
+  $('#transform-fields').hidden = !one;
+  $('#align-tools').hidden = objs.length < 2;
+  for (const b of $$('[data-distribute]')) b.disabled = objs.length < 3;
+  $('#btn-edit-scribble').hidden = !(one && one.userData.type === 'scribble');
+  renderParamFields(one);
+  updateDimensions();
+  if (one) {
+    for (const input of $$('[data-field]')) {
+      if (document.activeElement === input) continue;
+      input.value = fmt(fields[input.dataset.field][0](one));
+    }
+  }
+}
+
+function updateToolbar() {
+  const n = selection.size;
+  const btn = (a) => $(`[data-action="${a}"]`);
+  btn('undo').disabled = !undoStack.length;
+  btn('redo').disabled = !redoStack.length;
+  for (const a of ['duplicate', 'delete', 'export-selected']) btn(a).disabled = !n;
+  btn('group').disabled = n < 2;
+  btn('ungroup').disabled = ![...selection].some((o) => o.userData.type === 'group');
+  for (const b of $$('[data-mode]')) b.classList.toggle('active', b.dataset.mode === gizmoMode);
+  $('#status').textContent = ruler.active
+    ? 'Ruler: click two points to measure · Esc to stop · press Ruler again to clear'
+    : n
+      ? 'Drag to move · Shift+click to add to selection · Arrow keys nudge'
+      : 'Left-drag: orbit · Right-drag: pan · Scroll: zoom';
+}
+
+function setMode(mode) {
+  gizmoMode = mode;
+  if (gizmo.object) gizmo.setMode(mode);
+  updateToolbar();
+}
+
+// ---------------------------------------------------------------- toolbar wiring
+const actions = {
+  new: newDesign,
+  open: () => $('#file-input').click(),
+  save: saveDesign,
+  'export-menu': () => { $('#export-menu').hidden = !$('#export-menu').hidden; },
+  'export-all': () => exportSTL(false),
+  'export-selected': () => exportSTL(true),
+  'export-png': exportPNG,
+  undo, redo,
+  duplicate,
+  delete: deleteSelected,
+  group: groupSelected,
+  ungroup: ungroupSelected,
+  help: () => $('#help').showModal(),
+  'mirror-x': () => mirror('x'),
+  'mirror-y': () => mirror('z'),
+  'mirror-z': () => mirror('y'),
+  drop: dropToPlane,
+  ruler: () => setRuler(!ruler.active),
+};
+
+document.addEventListener('click', (e) => {
+  const actionBtn = e.target.closest('[data-action]');
+  if (!e.target.closest('.menu-wrap') || (actionBtn && actionBtn.dataset.action !== 'export-menu')) $('#export-menu').hidden = true;
+  if (actionBtn) actions[actionBtn.dataset.action]?.();
+  const modeBtn = e.target.closest('[data-mode]');
+  if (modeBtn) setMode(modeBtn.dataset.mode);
+  const viewBtn = e.target.closest('[data-view]');
+  if (viewBtn) views[viewBtn.dataset.view]();
+  const alignBtn = e.target.closest('[data-align]');
+  if (alignBtn) { const [axis, where] = alignBtn.dataset.align.split(','); alignSelected(axis, +where); }
+  const distBtn = e.target.closest('[data-distribute]');
+  if (distBtn) distributeSelected(distBtn.dataset.distribute);
+});
+
+$('#snap').addEventListener('change', () => {
+  const s = snapStep();
+  gizmo.setTranslationSnap(s || null);
+  gizmo.setScaleSnap(s || null);
+  for (const i of $$('[data-field^="size"], [data-field^="pos"]')) i.step = s || 'any';
+});
+$('#snap').dispatchEvent(new Event('change'));
+$('#doc-name').addEventListener('change', commit);
+
+// ---------------------------------------------------------------- keyboard
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input, select, textarea') || document.querySelector('dialog[open]')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  let handled = true;
+  if (mod && k === 'z' && !e.shiftKey) undo();
+  else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
+  else if (mod && k === 'c') copySelected();
+  else if (mod && k === 'v') paste();
+  else if (mod && k === 'd') duplicate();
+  else if (mod && k === 'g') (e.shiftKey ? ungroupSelected : groupSelected)();
+  else if (mod && k === 'a') select(world.children);
+  else if (mod && k === 's') saveDesign();
+  else if (mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) raise(e.key === 'ArrowUp' ? 1 : -1, e.shiftKey);
+  else if (mod) handled = false;
+  else if (ruler.active && e.key === 'Escape') { if (ruler.preview) removeMeasurement(ruler.preview); else setRuler(false); }
+  else if (ruler.active && (e.key === 'Delete' || e.key === 'Backspace')) { const m = ruler.preview ?? ruler.list.at(-1); if (m) removeMeasurement(m); }
+  else if (k === 'm') setRuler(!ruler.active);
+  else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+  else if (e.key === 'Escape') select([]);
+  else if (e.key.startsWith('Arrow') && selection.size) nudge(e.key, e.shiftKey);
+  else if (k === 'w') setMode('translate');
+  else if (k === 'e') setMode('rotate');
+  else if (k === 'r') setMode('scale');
+  else if (k === 'h' && selection.size) setHole(![...selection].every((o) => o.userData.hole));
+  else if (k === 'd' && selection.size) dropToPlane();
+  else if (k === 'f') views.focus();
+  else if (e.key === 'Home') views.home();
+  else if (e.key === '?') $('#help').showModal();
+  else handled = false;
+  if (handled) e.preventDefault();
+});
+
+// ---------------------------------------------------------------- shape palette
+const palette = $('#palette');
+for (const key of Object.keys(SHAPES)) {
+  const b = document.createElement('button');
+  const special = SHAPES[key].special;
+  b.draggable = !special;
+  b.dataset.shape = key;
+  b.title = special === 'scribble'
+    ? 'Draw your own shape'
+    : `Add ${SHAPES[key].label.toLowerCase()} (click, or drag onto the workplane)`;
+  b.innerHTML = `<span class="ph"></span><span>${SHAPES[key].label}</span>`;
+  b.addEventListener('click', () => addShape(key));
+  b.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('text/plain', key);
+    e.dataTransfer.effectAllowed = 'copy';
+  });
+  palette.appendChild(b);
+}
+viewport.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+viewport.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const key = e.dataTransfer.getData('text/plain');
+  if (SHAPES[key]) addShape(key, e.clientX, e.clientY);
+});
+
+// Render a small picture of every shape for the palette buttons.
+function renderThumbnails(only) {
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(2);
+  r.setSize(48, 48);
+  const s = new THREE.Scene();
+  s.add(new THREE.HemisphereLight(0xffffff, 0x8a97a6, 1.8));
+  const l = new THREE.DirectionalLight(0xffffff, 2);
+  l.position.set(2, 4, 3);
+  s.add(l);
+  const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+  cam.position.set(1.9, 1.7, 2.6);
+  cam.lookAt(0, -0.05, 0);
+  for (const key of only ?? Object.keys(SHAPES)) {
+    const def = SHAPES[key];
+    if (def.special === 'scribble') {
+      const img = new Image();
+      img.alt = '';
+      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path d="M8 34c6-14 10-22 14-18s-6 16 0 18 10-20 16-16-4 14 2 14" fill="none" stroke="#8e24aa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      palette.querySelector(`[data-shape="${key}"] :first-child`).replaceWith(img);
+      continue;
+    }
+    const type = def.base ?? key;
+    const { geometry, natural } = buildShapeGeometry(type, type === 'text' ? { text: 'Aa' } : def.params);
+    const size = V(...def.size);
+    if (type === 'text') size.x = (size.z * natural.x) / natural.z;
+    const mesh = new THREE.Mesh(geometry, makeMaterial({ color: def.color, hole: def.hole }));
+    if (def.hole) { mesh.material.opacity = 0.6; }
+    mesh.scale.copy(size).divideScalar(Math.max(size.x, size.y, size.z));
+    s.add(mesh);
+    r.render(s, cam);
+    const img = new Image();
+    img.alt = '';
+    img.src = r.domElement.toDataURL();
+    palette.querySelector(`[data-shape="${key}"] :first-child`).replaceWith(img);
+    s.remove(mesh);
+    mesh.material.dispose();
+  }
+  r.dispose();
+  r.forceContextLoss();
+}
+
+// ---------------------------------------------------------------- resize & render loop
+function resize() {
+  const { clientWidth: w, clientHeight: h } = viewport;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  labelRenderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(viewport);
+resize();
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  for (const h of boxHelpers.values()) h.update();
+  scaleRulerDots();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+});
+
+// ---------------------------------------------------------------- start up
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) loadState(JSON.parse(saved));
+} catch (err) {
+  console.warn('Could not restore the autosaved design', err);
+}
+commit();
+renderThumbnails();
+views.home();
+updateToolbar();
+
+// The text font comes from the CDN; once it arrives, rebuild any text shapes.
+loadFont(import.meta.resolve('three/fonts/helvetiker_bold.typeface.json'))
+  .then(() => {
+    renderThumbnails(['text']);
+    groupCache.clear();
+    if (current.includes('"text"')) loadState(JSON.parse(current), selectedIds());
+  })
+  .catch((err) => console.warn('Text font could not be loaded; text shapes will show as blocks.', err));
+
+// Handy for debugging from the browser console.
+window.blockwork = { scene, world, camera, controls, select, addShape, groupSelected, ungroupSelected, sceneState, loadState, commit, alignSelected, distributeSelected, setRuler, ruler };

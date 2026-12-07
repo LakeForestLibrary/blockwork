@@ -1,0 +1,98 @@
+# Blockwork
+
+A free, open-source, beginner-friendly 3D design app that runs in the browser. You build models by placing simple shapes, resizing them, and combining them. Any shape can become a **hole**, so grouping it with solids cuts it out. When you're done, export an **STL** file for 3D printing.
+
+There is no build step and no server code. It's three static files plus a few libraries loaded from a CDN, so it can be hosted for free on **GitHub Pages**.
+
+## Features
+
+- 19 starter shapes: box, cylinder, sphere, half sphere, cone, pyramid, polygon, wedge, tube, torus, **gear**, star, heart, 3D text, **scribble**, box hole, cylinder hole
+- **Shape settings** in the side panel: gear teeth and centre hole, number of sides for cylinders, cones, pyramids and polygons, star points, tube wall thickness, text
+- **Scribble**: draw freehand (pen, filled shapes, eraser) and the drawing becomes a 3D shape. Use **Edit drawing** to change it later.
+- **Align**: line up two or more shapes by their left, centre or right sides (and front/back, top/bottom), or space three or more evenly
+- **Ruler**: click two points to measure distances; points snap to shape corners and the grid. The selected shape shows its size on screen.
+- Click a shape to add it, or drag it onto the workplane or onto another shape
+- Drag shapes around the workplane with grid snapping (0.1 to 10 mm)
+- Move, rotate and resize handles, plus exact size, position and rotation fields in millimetres
+- **Solid / Hole**: group shapes to merge solids and cut holes (true CSG, re-editable with Ungroup)
+- Mirror, drop-to-workplane, duplicate, copy/paste, multi-select
+- Undo / redo
+- Autosaves in the browser; **Save / Open** design files (`.blockwork.json`)
+- **Export** to STL (Z-up, mm; ready for slicers like Cura, PrusaSlicer, Bambu Studio) or a PNG picture
+- Keyboard shortcuts (press `?` in the app)
+
+## Put it on GitHub Pages
+
+1. Create a new repository on GitHub (for example `blockwork`).
+2. Upload everything in this folder to the repository: `index.html`, the `css` and `js` folders, `README.md`, `LICENSE` and `.nojekyll`.
+   - On the website: **Add file → Upload files**, drag the files and folders in, then **Commit changes**.
+   - Or with git:
+     ```bash
+     git init
+     git add .
+     git commit -m "First version of Blockwork"
+     git branch -M main
+     git remote add origin https://github.com/YOUR-NAME/blockwork.git
+     git push -u origin main
+     ```
+3. In the repository, go to **Settings → Pages**. Under **Build and deployment**, choose **Deploy from a branch**, pick `main` and `/ (root)`, then **Save**.
+4. After a minute or so, the app will be live at `https://YOUR-NAME.github.io/blockwork/`.
+
+## Run it on your own computer
+
+Browsers won't load JavaScript modules from a file opened by double-clicking it, so start a tiny local web server in this folder:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000. You need an internet connection, because the 3D libraries load from the jsDelivr CDN.
+
+## How to use it
+
+| Do this | How |
+|---|---|
+| Orbit / pan / zoom | Left-drag empty space / right-drag / scroll |
+| Add a shape | Click it in the Shapes panel, or drag it into the scene |
+| Select several | Shift+click |
+| Cut a hole | Make a shape a **Hole**, position it, select it with a solid, **Group** |
+| Exact sizes | Type into the W / L / H fields (mm) |
+| Nudge | Arrow keys (Shift = ×10), Ctrl+↑/↓ to raise/lower |
+| Handles | W = move, E = rotate, R = resize |
+| Align | Select 2+ shapes, use the Align buttons in the side panel |
+| Measure | Ruler button (or M), then click two points; Esc to stop |
+| Draw a shape | Scribble in the Shapes panel |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+
+Coordinates follow the usual 3D-printing convention: X is left/right, Y is front/back, and Z is up. The workplane is 200 × 200 mm.
+
+## Project layout
+
+```
+index.html        page layout and the import map that loads the libraries
+css/style.css     all styling
+js/main.js        the editor: scene, selection, dragging, history, files, UI
+js/shapes.js      the shape library (add your own shapes here)
+js/csg.js         solid/hole combining (CSG)
+js/scribble.js    the drawing dialog and the code that traces drawings into outlines
+```
+
+### Adding a new shape
+
+In `js/shapes.js`, add an entry to `SHAPES` (label, default size in mm, colour) and a matching function in `builders` that returns any three.js `BufferGeometry`. It gets scaled to fit a 1 × 1 × 1 box automatically, and the palette thumbnail is drawn for you.
+
+### About the gear
+
+The gear has simple trapezoid-style teeth, which are fine for toys and demos. For two gears to mesh, their teeth must be the same size. A gear's outside diameter in mm is *module × (teeth + 2)*, so pick one module (for example 2) and set each gear's W and L to `2 × (teeth + 2)`.
+
+## Built with
+
+- [three.js](https://threejs.org/) (MIT) for 3D rendering, controls and STL export
+- [three-bvh-csg](https://github.com/gkjohnson/three-bvh-csg) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT) for combining shapes and holes
+- The Helvetiker font that ships with three.js, used for 3D text
+
+Blockwork is an independent project. It is not affiliated with Autodesk or Tinkercad.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

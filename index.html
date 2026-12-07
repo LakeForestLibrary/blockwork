@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blockwork – simple 3D design in your browser</title>
+  <meta name="description" content="A free, open-source, beginner-friendly 3D design app. Combine shapes and holes, then export STL for 3D printing.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 29 9v14L16 30 3 23V9z' fill='%231e88e5'/><path d='M16 16 29 9M16 16 3 9M16 16v14' stroke='white' stroke-width='2' fill='none'/></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+      "three/fonts/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/fonts/",
+      "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.11/build/index.module.js",
+      "three-bvh-csg": "https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.19/build/index.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 2 29 9v14L16 30 3 23V9z" fill="#1e88e5"/><path d="M16 16 29 9M16 16 3 9M16 16v14" stroke="#fff" stroke-width="2" fill="none"/></svg>
+      <span>Blockwork</span>
+    </div>
+    <input id="doc-name" class="doc-name" value="Untitled design" aria-label="Design name" spellcheck="false">
+
+    <nav class="tools" aria-label="Tools">
+      <div class="tool-group">
+        <button data-action="new" title="New design">New</button>
+        <button data-action="open" title="Open a saved design (.json)">Open</button>
+        <button data-action="save" title="Save design to a file (Ctrl+S)">Save</button>
+        <div class="menu-wrap">
+          <button data-action="export-menu" class="primary" title="Export for 3D printing">Export ▾</button>
+          <div class="menu" id="export-menu" hidden>
+            <button data-action="export-all">Everything (.stl)</button>
+            <button data-action="export-selected">Selected shapes (.stl)</button>
+            <button data-action="export-png">Picture (.png)</button>
+          </div>
+        </div>
+      </div>
+      <div class="tool-group">
+        <button data-action="undo" title="Undo (Ctrl+Z)">↶</button>
+        <button data-action="redo" title="Redo (Ctrl+Y)">↷</button>
+      </div>
+      <div class="tool-group">
+        <button data-action="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
+        <button data-action="delete" title="Delete (Del)">Delete</button>
+        <button data-action="group" title="Group (Ctrl+G): merge shapes and cut holes">Group</button>
+        <button data-action="ungroup" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+      </div>
+      <div class="tool-group segmented" role="radiogroup" aria-label="Handles">
+        <button data-mode="translate" title="Move handles (W)">Move</button>
+        <button data-mode="rotate" title="Rotate handles (E)">Rotate</button>
+        <button data-mode="scale" title="Resize handles (R)">Resize</button>
+      </div>
+      <div class="tool-group">
+        <label class="snap" title="Grid snap">Snap
+          <select id="snap">
+            <option value="0">Off</option>
+            <option value="0.1">0.1 mm</option>
+            <option value="0.5">0.5 mm</option>
+            <option value="1" selected>1 mm</option>
+            <option value="2">2 mm</option>
+            <option value="5">5 mm</option>
+            <option value="10">10 mm</option>
+          </select>
+        </label>
+        <button data-action="ruler" title="Ruler: click two points to measure (M)">📏 Ruler</button>
+        <button data-action="help" title="Help and shortcuts (?)">?</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <section class="stage">
+      <div id="viewport" class="viewport"></div>
+      <div class="view-buttons" aria-label="Camera">
+        <button data-view="home" title="Fit everything (Home)">⌂</button>
+        <button data-view="focus" title="Zoom to selection (F)">⊙</button>
+        <button data-view="top" title="Top view">Top</button>
+        <button data-view="front" title="Front view">Front</button>
+        <button data-view="side" title="Side view">Side</button>
+      </div>
+      <div id="empty-hint" class="empty-hint">
+        <strong>Start building</strong>
+        Click a shape on the right, or drag it onto the workplane.
+      </div>
+      <div class="status" id="status">Left-drag: orbit · Right-drag: pan · Scroll: zoom</div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Shapes</h2>
+        <div id="palette" class="palette"></div>
+      </section>
+
+      <section class="panel inspector" id="inspector">
+        <h2 id="insp-title">Nothing selected</h2>
+        <p id="insp-empty" class="muted">Select a shape to change its size, color and position.</p>
+        <div id="insp-body" hidden>
+          <div class="segmented wide">
+            <button id="btn-solid" title="Solid">Solid</button>
+            <button id="btn-hole" title="Hole (H)">Hole</button>
+          </div>
+          <div id="color-row" class="color-row">
+            <div id="swatches" class="swatches"></div>
+            <input type="color" id="color" title="Custom color">
+          </div>
+          <div id="param-rows" class="param-rows" hidden></div>
+          <button id="btn-edit-scribble" class="wide-button" hidden>✏️ Edit drawing</button>
+          <div id="transform-fields">
+            <fieldset>
+              <legend>Size (mm)</legend>
+              <label>W <input type="number" data-field="size-w" min="0.1" step="1"></label>
+              <label>L <input type="number" data-field="size-l" min="0.1" step="1"></label>
+              <label>H <input type="number" data-field="size-h" min="0.1" step="1"></label>
+            </fieldset>
+            <fieldset>
+              <legend>Position (mm)</legend>
+              <label>X <input type="number" data-field="pos-x" step="1"></label>
+              <label>Y <input type="number" data-field="pos-y" step="1"></label>
+              <label title="Height of the bottom above the workplane">Z <input type="number" data-field="pos-z" step="1"></label>
+            </fieldset>
+            <fieldset>
+              <legend>Rotation (°)</legend>
+              <label>X <input type="number" data-field="rot-x" step="15"></label>
+              <label>Y <input type="number" data-field="rot-y" step="15"></label>
+              <label>Z <input type="number" data-field="rot-z" step="15"></label>
+            </fieldset>
+          </div>
+          <div id="align-tools" class="align-tools" hidden>
+            <div class="sub">Align</div>
+            <div class="align-grid">
+              <span>X</span>
+              <button data-align="x,-1" title="Line up left edges">Left</button>
+              <button data-align="x,0" title="Line up centres (left/right)">Center</button>
+              <button data-align="x,1" title="Line up right edges">Right</button>
+              <span>Y</span>
+              <button data-align="z,1" title="Line up front edges">Front</button>
+              <button data-align="z,0" title="Line up centres (front/back)">Center</button>
+              <button data-align="z,-1" title="Line up back edges">Back</button>
+              <span>Z</span>
+              <button data-align="y,-1" title="Line up bottoms">Bottom</button>
+              <button data-align="y,0" title="Line up middles (up/down)">Middle</button>
+              <button data-align="y,1" title="Line up tops">Top</button>
+            </div>
+            <div class="sub">Space evenly <span class="muted">(3 or more shapes)</span></div>
+            <div class="align-grid three">
+              <button data-distribute="x">Along X</button>
+              <button data-distribute="z">Along Y</button>
+              <button data-distribute="y">Along Z</button>
+            </div>
+          </div>
+          <div class="row-buttons">
+            <span class="muted">Mirror</span>
+            <button data-action="mirror-x" title="Mirror left/right">X</button>
+            <button data-action="mirror-y" title="Mirror front/back">Y</button>
+            <button data-action="mirror-z" title="Mirror up/down">Z</button>
+            <button data-action="drop" title="Drop onto workplane (D)">Drop to plane</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="help" class="help">
+    <h2>How to use Blockwork</h2>
+    <div class="help-cols">
+      <div>
+        <h3>Building</h3>
+        <ul>
+          <li>Click a shape, or drag it onto the workplane or onto another shape.</li>
+          <li>Drag a shape to slide it across the workplane.</li>
+          <li>Turn any shape into a <b>Hole</b>, put it where you want the cut, select both and <b>Group</b>.</li>
+          <li>Type exact sizes in the panel on the right.</li>
+          <li>Select two or more shapes to <b>Align</b> them or space them evenly.</li>
+          <li><b>Scribble</b> lets you draw a shape by hand; it becomes a 3D piece.</li>
+          <li><b>Ruler</b>: click two points to measure. Points snap to corners and the grid.</li>
+          <li>Gears, cylinders, polygons, stars and tubes have settings (teeth, sides…) in the panel.</li>
+          <li><b>Export → .stl</b> for 3D printing (Z is up, units are mm).</li>
+        </ul>
+        <h3>Mouse</h3>
+        <ul>
+          <li>Left-drag empty space: orbit</li>
+          <li>Right-drag: pan · Scroll: zoom</li>
+          <li>Shift+click: select several shapes</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Keyboard</h3>
+        <table>
+          <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
+          <tr><td>Ctrl+C / Ctrl+V</td><td>Copy / paste</td></tr>
+          <tr><td>Ctrl+D</td><td>Duplicate</td></tr>
+          <tr><td>Ctrl+G / Ctrl+Shift+G</td><td>Group / ungroup</td></tr>
+          <tr><td>Ctrl+A</td><td>Select all</td></tr>
+          <tr><td>Delete</td><td>Delete</td></tr>
+          <tr><td>Arrow keys</td><td>Nudge (Shift = ×10)</td></tr>
+          <tr><td>Ctrl+↑ / Ctrl+↓</td><td>Raise / lower</td></tr>
+          <tr><td>W / E / R</td><td>Move / rotate / resize handles</td></tr>
+          <tr><td>H</td><td>Toggle solid / hole</td></tr>
+          <tr><td>D</td><td>Drop to workplane</td></tr>
+          <tr><td>M</td><td>Ruler on / off</td></tr>
+          <tr><td>F / Home</td><td>Zoom to selection / everything</td></tr>
+          <tr><td>Esc</td><td>Deselect</td></tr>
+        </table>
+      </div>
+    </div>
+    <p class="muted">Your work is saved automatically in this browser. Use <b>Save</b> to keep a file you can open anywhere.</p>
+    <form method="dialog"><button class="primary">Got it</button></form>
+  </dialog>
+
+  <input type="file" id="file-input" accept=".json,application/json" hidden>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
