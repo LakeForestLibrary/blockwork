@@ -31,13 +31,17 @@
       <div class="tool-group">
         <button data-action="new" title="New design">New</button>
         <button data-action="open" title="Open a saved design (.json)">Open</button>
-        <button data-action="save" title="Save design to a file (Ctrl+S)">Save</button>
         <div class="menu-wrap">
-          <button data-action="export-menu" class="primary" title="Export for 3D printing">Export ▾</button>
+          <button data-action="export-menu" class="primary" title="Save your project or export a 3D file (STL, OBJ)">Save / Export ▾</button>
           <div class="menu" id="export-menu" hidden>
-            <button data-action="export-all">Everything (.stl)</button>
-            <button data-action="export-selected">Selected shapes (.stl)</button>
-            <button data-action="export-png">Picture (.png)</button>
+            <div class="menu-heading">Project</div>
+            <button data-action="save"><b>Save project</b> (.json)<small>Reopen it later in Blockwork with Open</small></button>
+            <div class="menu-heading">3D printing &amp; other apps</div>
+            <button data-action="export-stl"><b>STL file</b> (.stl)<small>For 3D printers and slicers</small></button>
+            <button data-action="export-obj"><b>OBJ file</b> (.obj)<small>For Blender and other 3D apps</small></button>
+            <label class="menu-check"><input type="checkbox" id="export-selected-only"> Only the selected shapes</label>
+            <div class="menu-heading">Picture</div>
+            <button data-action="export-png"><b>Picture</b> (.png)</button>
           </div>
         </div>
       </div>
@@ -181,7 +185,7 @@
           <li><b>Scribble</b> lets you draw a shape by hand; it becomes a 3D piece.</li>
           <li><b>Ruler</b>: click two points to measure. Points snap to corners and the grid.</li>
           <li>Gears, cylinders, polygons, stars and tubes have settings (teeth, sides…) in the panel.</li>
-          <li><b>Export → .stl</b> for 3D printing (Z is up, units are mm).</li>
+          <li><b>Save / Export → STL or OBJ</b> for 3D printing or other 3D apps (Z is up, units are mm).</li>
         </ul>
         <h3>Mouse</h3>
         <ul>
@@ -210,7 +214,7 @@
         </table>
       </div>
     </div>
-    <p class="muted">Your work is saved automatically in this browser. Use <b>Save</b> to keep a file you can open anywhere.</p>
+    <p class="muted">Your work is saved automatically in this browser. Use <b>Save / Export → Save project</b> to keep a file you can open anywhere.</p>
     <form method="dialog"><button class="primary">Got it</button></form>
   </dialog>
 

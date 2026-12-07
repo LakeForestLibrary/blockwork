@@ -14,6 +14,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+body { display: flex; flex-direction: column; }
 
 button {
   font: inherit; font-size: 13px; color: var(--text);
@@ -28,8 +29,8 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
 
 /* ---------- top bar ---------- */
 .topbar {
-  height: 56px; display: flex; align-items: center; gap: 14px;
-  padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+  min-height: 56px; display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; flex: none;
+  padding: 8px 14px; position: relative; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; }
 .doc-name {
@@ -37,7 +38,7 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
   padding: 5px 8px; width: 170px; background: transparent;
 }
 .doc-name:hover, .doc-name:focus { border-color: var(--line); outline: none; background: var(--bg); }
-.tools { display: flex; gap: 10px; align-items: center; margin-left: auto; overflow-x: auto; }
+.tools { display: flex; gap: 8px 10px; align-items: center; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .tool-group { display: flex; gap: 4px; align-items: center; padding-left: 10px; border-left: 1px solid var(--line); }
 .tool-group:first-child { border-left: 0; padding-left: 0; }
 .segmented { gap: 0; }
@@ -49,7 +50,7 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
 
 .menu-wrap { position: relative; }
 .menu {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px;
+  position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px;
   background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: 0 8px 24px rgba(20, 40, 60, .15); padding: 4px; display: flex; flex-direction: column;
 }
@@ -58,7 +59,7 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
 .menu button:hover { background: var(--accent-soft); }
 
 /* ---------- layout ---------- */
-.layout { display: flex; height: calc(100% - 56px); }
+.layout { display: flex; flex: 1; min-height: 0; }
 .stage { position: relative; flex: 1; min-width: 0; }
 .viewport { position: absolute; inset: 0; }
 .viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
@@ -203,3 +204,10 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   background-size: 10% 10%;
 }
 .scribble-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* ---------- save / export menu ---------- */
+.menu { min-width: 250px; }
+.menu-heading { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 10px 2px; }
+.menu button small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
+.menu-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 4px 10px 6px; cursor: pointer; }
+.menu-check:has(input:disabled) { opacity: .5; cursor: default; }

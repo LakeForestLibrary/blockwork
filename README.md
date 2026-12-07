@@ -18,7 +18,7 @@ There is no build step and no server code. It's three static files plus a few li
 - Mirror, drop-to-workplane, duplicate, copy/paste, multi-select
 - Undo / redo
 - Autosaves in the browser; **Save / Open** design files (`.blockwork.json`)
-- **Export** to STL (Z-up, mm; ready for slicers like Cura, PrusaSlicer, Bambu Studio) or a PNG picture
+- **Save / Export** menu: save the project (`.json`), export **STL** (for slicers like Cura, PrusaSlicer, Bambu Studio) or **OBJ** (for Blender and other 3D apps), all Z-up in mm, or a PNG picture. Tick *Only the selected shapes* to export part of a design.
 - Keyboard shortcuts (press `?` in the app)
 
 ## Put it on GitHub Pages

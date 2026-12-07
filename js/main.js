@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { SHAPES, buildShapeGeometry, paramsFor, loadFont, hasFont } from './shapes.js';
 import { combine, bakeGeometry } from './csg.js';
@@ -119,8 +120,12 @@ function download(blob, filename) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a); // some browsers only download from links that are on the page
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(`Downloaded ${filename}`);
 }
 
 const safeName = () => ($('#doc-name').value.trim() || 'design').replace(/[^\w\- ]+/g, '').replace(/\s+/g, '-');
@@ -721,19 +726,43 @@ $('#file-input').addEventListener('change', async (e) => {
   }
 });
 
-function exportSTL(onlySelected) {
+/** Solid shapes to export, baked into one group with Z pointing up (the 3D-printing convention). */
+function exportGroup() {
+  const onlySelected = $('#export-selected-only').checked;
   const objs = (onlySelected ? [...selection] : world.children).filter((o) => !o.userData.hole);
-  if (!objs.length) { toast(onlySelected ? 'Select some solid shapes first' : 'Nothing to export yet'); return; }
-  const zUp = new THREE.Matrix4().makeRotationX(Math.PI / 2); // 3D printers use Z as "up"
-  const group = new THREE.Group();
-  for (const o of objs) {
-    o.updateMatrixWorld();
-    group.add(new THREE.Mesh(bakeGeometry(o.geometry, zUp.clone().multiply(o.matrixWorld))));
+  if (!objs.length) {
+    toast(onlySelected ? 'Select some solid shapes first, or untick "Only the selected shapes"'
+      : world.children.length ? 'Only holes here; there is nothing solid to export' : 'Nothing to export yet; add some shapes first');
+    return null;
   }
+  const zUp = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  const group = new THREE.Group();
+  objs.forEach((o, i) => {
+    o.updateMatrixWorld();
+    const mesh = new THREE.Mesh(bakeGeometry(o.geometry, zUp.clone().multiply(o.matrixWorld)));
+    mesh.name = `${o.userData.type}_${i + 1}`;
+    group.add(mesh);
+  });
   group.updateMatrixWorld(true);
-  const data = new STLExporter().parse(group, { binary: true });
-  download(new Blob([data], { type: 'model/stl' }), `${safeName()}.stl`);
-  group.children.forEach((m) => m.geometry.dispose());
+  return group;
+}
+
+function exportModel(format) {
+  try {
+    const group = exportGroup();
+    if (!group) return;
+    if (format === 'stl') {
+      const data = new STLExporter().parse(group, { binary: true });
+      download(new Blob([data], { type: 'model/stl' }), `${safeName()}.stl`);
+    } else {
+      const text = `# Made with Blockwork. Units: millimetres, Z up.\n${new OBJExporter().parse(group)}`;
+      download(new Blob([text], { type: 'model/obj' }), `${safeName()}.obj`);
+    }
+    group.children.forEach((m) => m.geometry.dispose());
+  } catch (err) {
+    console.error(err);
+    toast(`Sorry, the ${format.toUpperCase()} export failed: ${err.message}`);
+  }
 }
 
 function exportPNG() {
@@ -913,7 +942,7 @@ function updateToolbar() {
   const btn = (a) => $(`[data-action="${a}"]`);
   btn('undo').disabled = !undoStack.length;
   btn('redo').disabled = !redoStack.length;
-  for (const a of ['duplicate', 'delete', 'export-selected']) btn(a).disabled = !n;
+  for (const a of ['duplicate', 'delete']) btn(a).disabled = !n;
   btn('group').disabled = n < 2;
   btn('ungroup').disabled = ![...selection].some((o) => o.userData.type === 'group');
   for (const b of $$('[data-mode]')) b.classList.toggle('active', b.dataset.mode === gizmoMode);
@@ -935,9 +964,17 @@ const actions = {
   new: newDesign,
   open: () => $('#file-input').click(),
   save: saveDesign,
-  'export-menu': () => { $('#export-menu').hidden = !$('#export-menu').hidden; },
-  'export-all': () => exportSTL(false),
-  'export-selected': () => exportSTL(true),
+  'export-menu': () => {
+    const menu = $('#export-menu');
+    menu.hidden = !menu.hidden;
+    if (!menu.hidden) {
+      const box = $('#export-selected-only');
+      box.disabled = !selection.size;
+      if (!selection.size) box.checked = false; // otherwise keep the user's choice; it starts unticked
+    }
+  },
+  'export-stl': () => exportModel('stl'),
+  'export-obj': () => exportModel('obj'),
   'export-png': exportPNG,
   undo, redo,
   duplicate,
