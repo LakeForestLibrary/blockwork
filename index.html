@@ -30,7 +30,8 @@
     <nav class="tools" aria-label="Tools">
       <div class="tool-group">
         <button data-action="new" title="New design">New</button>
-        <button data-action="open" title="Open a saved design (.json)">Open</button>
+        <button data-action="open" title="Open a saved Blockwork project (.json)">Open</button>
+        <button data-action="import" title="Add an STL, OBJ or SVG file to this design (you can also drag files onto the workplane)">Import</button>
         <div class="menu-wrap">
           <button data-action="export-menu" class="primary" title="Save your project or export a 3D file (STL, OBJ)">Save / Export ▾</button>
           <div class="menu" id="export-menu" hidden>
@@ -90,7 +91,8 @@
       </div>
       <div id="empty-hint" class="empty-hint">
         <strong>Start building</strong>
-        Click a shape on the right, or drag it onto the workplane.
+        Click a shape on the right, or drag it onto the workplane.<br>
+        You can also drop an STL, OBJ or SVG file here.
       </div>
       <div class="status" id="status">Left-drag: orbit · Right-drag: pan · Scroll: zoom</div>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -185,6 +187,7 @@
           <li><b>Scribble</b> lets you draw a shape by hand; it becomes a 3D piece.</li>
           <li><b>Ruler</b>: click two points to measure. Points snap to corners and the grid.</li>
           <li>Gears, cylinders, polygons, stars and tubes have settings (teeth, sides…) in the panel.</li>
+          <li><b>Import</b> STL, OBJ or SVG files, or drag them onto the workplane. SVG drawings become flat pieces; change H to make them thicker.</li>
           <li><b>Save / Export → STL or OBJ</b> for 3D printing or other 3D apps (Z is up, units are mm).</li>
         </ul>
         <h3>Mouse</h3>
@@ -219,6 +222,7 @@
   </dialog>
 
   <input type="file" id="file-input" accept=".json,application/json" hidden>
+  <input type="file" id="import-input" accept=".stl,.obj,.svg,image/svg+xml" multiple hidden>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

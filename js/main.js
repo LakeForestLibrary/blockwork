@@ -7,6 +7,13 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { SHAPES, buildShapeGeometry, paramsFor, loadFont, hasFont } from './shapes.js';
 import { combine, bakeGeometry } from './csg.js';
 import { openScribble, MM_PER_PX } from './scribble.js';
+import { assetsUsedBy, registerAssets } from './assets.js';
+import { importFile, IMPORT_TYPES } from './importers.js';
+import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
+
+// Fast picking on big imported models.
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -113,7 +120,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2000 + msg.length * 45);
 }
 
 function download(blob, filename) {
@@ -164,7 +171,9 @@ function geometryFor(state) {
 /** Create a mesh from a plain, JSON-friendly description. */
 function makeObject(state) {
   const s = structuredClone(state);
-  const mesh = new THREE.Mesh(geometryFor(s), makeMaterial(s));
+  const geometry = geometryFor(s);
+  if (!geometry.boundsTree && geometry.attributes.position.count > 3000) geometry.computeBoundsTree();
+  const mesh = new THREE.Mesh(geometry, makeMaterial(s));
   new THREE.Matrix4().fromArray(s.matrix).decompose(mesh.position, mesh.quaternion, mesh.scale);
   const id = s.id ?? nextId;
   nextId = Math.max(nextId, id + 1);
@@ -247,6 +256,7 @@ function sceneState() {
 
 function loadState(data, selectIds = []) {
   if (!data || !Array.isArray(data.objects)) throw new Error('Not a Blockwork design');
+  registerAssets(data.assets);
   gizmo.detach();
   selection.clear();
   for (const o of [...world.children]) removeObject(o);
@@ -264,8 +274,26 @@ function commit() {
   if (undoStack.length > 150) undoStack.shift();
   redoStack.length = 0;
   current = json;
-  try { localStorage.setItem(STORAGE_KEY, json); } catch { /* storage unavailable */ }
+  autosave();
   updateToolbar();
+}
+
+/** A design plus the imported files it uses, ready to save. */
+const withAssets = (state) => ({ ...state, assets: assetsUsedBy(state.objects) });
+
+let autosaveTimer;
+let warnedFull = false;
+function autosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(withAssets(JSON.parse(current))));
+      warnedFull = false;
+    } catch {
+      if (!warnedFull) toast('This design is too big to autosave in the browser. Use Save / Export → Save project to keep it.');
+      warnedFull = true;
+    }
+  }, 400);
 }
 
 const selectedIds = () => [...selection].map((o) => o.userData.id);
@@ -275,7 +303,7 @@ function undo() {
   redoStack.push(current);
   current = undoStack.pop();
   loadState(JSON.parse(current), selectedIds());
-  try { localStorage.setItem(STORAGE_KEY, current); } catch { /* ignore */ }
+  autosave();
   updateToolbar();
 }
 
@@ -284,7 +312,7 @@ function redo() {
   undoStack.push(current);
   current = redoStack.pop();
   loadState(JSON.parse(current), selectedIds());
-  try { localStorage.setItem(STORAGE_KEY, current); } catch { /* ignore */ }
+  autosave();
   updateToolbar();
 }
 
@@ -707,14 +735,11 @@ function newDesign() {
 }
 
 function saveDesign() {
-  const blob = new Blob([JSON.stringify(sceneState())], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(withAssets(sceneState()))], { type: 'application/json' });
   download(blob, `${safeName()}.blockwork.json`);
 }
 
-$('#file-input').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
+async function openProject(file) {
   try {
     loadState(JSON.parse(await file.text()));
     commit();
@@ -724,6 +749,67 @@ $('#file-input').addEventListener('change', async (e) => {
     console.error(err);
     toast('That file is not a Blockwork design');
   }
+}
+
+/** Bring STL, OBJ and SVG files in as new shapes (a .json file is opened as a project). */
+async function importFiles(files, clientX, clientY) {
+  const added = [];
+  let shiftX = 0; // several files at once are laid out side by side
+  for (const file of files) {
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (ext === 'json') { await openProject(file); return; }
+    if (!IMPORT_TYPES.includes(ext)) { toast(`${file.name}: only .stl, .obj and .svg files can be imported`); continue; }
+    toast(`Importing ${file.name}…`);
+    await new Promise((r) => setTimeout(r, 30)); // let the message show before the work starts
+    try {
+      const res = await importFile(file);
+      const def = SHAPES[res.type];
+      let size;
+      if (res.type === 'svg') {
+        const n = buildShapeGeometry('svg', res.params).natural;
+        size = V(n.x * res.mmPerPx, def.size[1], n.z * res.mmPerPx);
+      } else {
+        size = res.size.clone();
+      }
+      let note = '';
+      const biggest = Math.max(size.x, size.z, res.type === 'svg' ? 0 : size.y);
+      if (biggest > 400 || biggest < 2) {
+        // Probably made in other units (metres, inches...). Make it a usable size.
+        const k = 80 / biggest;
+        size.x *= k; size.z *= k;
+        if (res.type !== 'svg') size.y *= k;
+        note = ` It was ${fmt(biggest)} mm across, so it was resized to fit.`;
+      }
+      const p = placementPoint(clientX, clientY);
+      if (added.length) shiftX += size.x / 2;
+      const position = V(snap(p.x + shiftX), p.y + size.y / 2, snap(p.z));
+      shiftX += size.x / 2 + 10;
+      const matrix = new THREE.Matrix4().compose(position, new THREE.Quaternion(), size).toArray();
+      const o = makeObject({ type: res.type, color: def.color, hole: false, params: res.params, matrix });
+      world.add(o);
+      added.push(o);
+      toast(`Imported ${file.name}: ${fmt(size.x)} × ${fmt(size.z)} × ${fmt(size.y)} mm.${note}`);
+    } catch (err) {
+      console.error(err);
+      toast(`Could not import ${file.name}: ${err.message}`);
+    }
+  }
+  if (added.length) {
+    select(added);
+    commit();
+    views.focus();
+  }
+}
+
+$('#file-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) importFiles(files);
+});
+$('#import-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) importFiles(files);
 });
 
 /** Solid shapes to export, baked into one group with Z pointing up (the 3D-printing convention). */
@@ -963,6 +1049,7 @@ function setMode(mode) {
 const actions = {
   new: newDesign,
   open: () => $('#file-input').click(),
+  import: () => $('#import-input').click(),
   save: saveDesign,
   'export-menu': () => {
     const menu = $('#export-menu');
@@ -1048,7 +1135,7 @@ addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- shape palette
 const palette = $('#palette');
-for (const key of Object.keys(SHAPES)) {
+for (const key of Object.keys(SHAPES).filter((k) => !SHAPES[k].hidden)) {
   const b = document.createElement('button');
   const special = SHAPES[key].special;
   b.draggable = !special;
@@ -1067,6 +1154,7 @@ for (const key of Object.keys(SHAPES)) {
 viewport.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
 viewport.addEventListener('drop', (e) => {
   e.preventDefault();
+  if (e.dataTransfer.files?.length) { importFiles([...e.dataTransfer.files], e.clientX, e.clientY); return; }
   const key = e.dataTransfer.getData('text/plain');
   if (SHAPES[key]) addShape(key, e.clientX, e.clientY);
 });
@@ -1084,7 +1172,7 @@ function renderThumbnails(only) {
   const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
   cam.position.set(1.9, 1.7, 2.6);
   cam.lookAt(0, -0.05, 0);
-  for (const key of only ?? Object.keys(SHAPES)) {
+  for (const key of only ?? Object.keys(SHAPES).filter((k) => !SHAPES[k].hidden)) {
     const def = SHAPES[key];
     if (def.special === 'scribble') {
       const img = new Image();

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { FontLoader } from 'three/addons/loaders/FontLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { assets, decodeMesh } from './assets.js';
 
 const SIDES = { key: 'sides', label: 'Sides', type: 'number', min: 3, max: 128, step: 1 };
 
@@ -37,7 +38,22 @@ export const SHAPES = {
   scribble:     { label: 'Scribble',      size: [0, 5, 0],    color: '#8e24aa', special: 'scribble', fitWidth: true },
   boxHole:      { label: 'Box hole',      size: [20, 20, 20], base: 'box', hole: true },
   cylinderHole: { label: 'Cylinder hole', size: [20, 20, 20], base: 'cylinder', hole: true },
+  // Made by importing files (not shown in the palette).
+  mesh:         { label: 'Imported model', size: [0, 0, 0], color: '#78909c', hidden: true },
+  svg:          { label: 'Imported SVG',   size: [0, 5, 0], color: '#26a69a', hidden: true },
 };
+
+/** Extrude traced outlines ([{ outer, holes }] in pixel coordinates, y down) into a solid. */
+function outlinesToGeometry(list) {
+  const toPts = (flatPts) => { const out = []; for (let i = 0; i < flatPts.length; i += 2) out.push(new THREE.Vector2(flatPts[i], -flatPts[i + 1])); return out; };
+  const shapes = (list ?? []).map((sh) => {
+    const s = new THREE.Shape(toPts(sh.outer));
+    for (const h of sh.holes ?? []) s.holes.push(new THREE.Path(toPts(h)));
+    return s;
+  });
+  if (!shapes.length) return new THREE.BoxGeometry(1, 1, 1);
+  return new THREE.ExtrudeGeometry(shapes, { depth: 1, bevelEnabled: false }).rotateX(-Math.PI / 2);
+}
 
 const EXTRUDE = { depth: 1, bevelEnabled: false, curveSegments: 32 };
 const clampInt = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
@@ -137,16 +153,9 @@ const builders = {
       .rotateX(-Math.PI / 2);
   },
   // A traced drawing: params.shapes = [{ outer: [x, y, x, y, ...], holes: [[...], ...] }] in drawing pixels.
-  scribble: (p) => {
-    const toPts = (flatPts) => { const out = []; for (let i = 0; i < flatPts.length; i += 2) out.push(new THREE.Vector2(flatPts[i], -flatPts[i + 1])); return out; };
-    const shapes = (p.shapes ?? []).map((sh) => {
-      const s = new THREE.Shape(toPts(sh.outer));
-      for (const h of sh.holes ?? []) s.holes.push(new THREE.Path(toPts(h)));
-      return s;
-    });
-    if (!shapes.length) return new THREE.BoxGeometry(1, 1, 1);
-    return new THREE.ExtrudeGeometry(shapes, { depth: 1, bevelEnabled: false }).rotateX(-Math.PI / 2);
-  },
+  scribble: (p) => outlinesToGeometry(p.shapes),
+  svg: (p) => outlinesToGeometry(assets.get(p.asset)?.data),
+  mesh: (p) => (assets.has(p.asset) ? decodeMesh(assets.get(p.asset).data) : new THREE.BoxGeometry(1, 1, 1)),
 };
 
 // Centre a geometry and squash it into a 1 x 1 x 1 box. Returns its natural size too.
@@ -173,6 +182,9 @@ export function buildShapeGeometry(type, params) {
   const p = paramsFor(type, params);
   const key = `${type}:${type === 'text' && font ? 'f:' : ''}${JSON.stringify(p)}`;
   if (!cache.has(key)) {
+    if ((type === 'mesh' || type === 'svg') && !assets.has(p.asset)) {
+      return normalize(new THREE.BoxGeometry(1, 1, 1)); // data missing: show a stand-in, but don't remember it
+    }
     cache.set(key, normalize(builders[type](p)));
     if (cache.size > 400) cache.delete(cache.keys().next().value);
   }

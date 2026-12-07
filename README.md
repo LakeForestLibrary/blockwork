@@ -18,6 +18,7 @@ There is no build step and no server code. It's three static files plus a few li
 - Mirror, drop-to-workplane, duplicate, copy/paste, multi-select
 - Undo / redo
 - Autosaves in the browser; **Save / Open** design files (`.blockwork.json`)
+- **Import** STL, OBJ and SVG files with the Import button or by dragging them onto the workplane. Imported models can be moved, resized, grouped with holes and exported like any other shape, and they are saved inside your project file.
 - **Save / Export** menu: save the project (`.json`), export **STL** (for slicers like Cura, PrusaSlicer, Bambu Studio) or **OBJ** (for Blender and other 3D apps), all Z-up in mm, or a PNG picture. Tick *Only the selected shapes* to export part of a design.
 - Keyboard shortcuts (press `?` in the app)
 
@@ -62,6 +63,7 @@ Then open http://localhost:8000. You need an internet connection, because the 3D
 | Align | Select 2+ shapes, use the Align buttons in the side panel |
 | Measure | Ruler button (or M), then click two points; Esc to stop |
 | Draw a shape | Scribble in the Shapes panel |
+| Bring in a file | Import (STL, OBJ, SVG), or drag the file onto the workplane |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 
 Coordinates follow the usual 3D-printing convention: X is left/right, Y is front/back, and Z is up. The workplane is 200 × 200 mm.
@@ -75,11 +77,21 @@ js/main.js        the editor: scene, selection, dragging, history, files, UI
 js/shapes.js      the shape library (add your own shapes here)
 js/csg.js         solid/hole combining (CSG)
 js/scribble.js    the drawing dialog and the code that traces drawings into outlines
+js/importers.js   reading STL, OBJ and SVG files
+js/assets.js      storage for imported models inside projects
 ```
 
 ### Adding a new shape
 
 In `js/shapes.js`, add an entry to `SHAPES` (label, default size in mm, colour) and a matching function in `builders` that returns any three.js `BufferGeometry`. It gets scaled to fit a 1 × 1 × 1 box automatically, and the palette thumbnail is drawn for you.
+
+### About importing
+
+- **STL**: read as millimetres with Z up (the usual 3D-printing setup).
+- **OBJ**: read as millimetres with Y up, which is what most apps write. Files exported from Blockwork are recognised as Z up.
+- **SVG**: the drawing is traced and becomes a 5 mm thick piece at the size set in the file (or 96 pixels per inch if the file doesn't say). Filled areas and lines both work; white areas are treated as background. Change H to make it thicker.
+- If a model comes in tiny or huge (usually because it was made in metres or inches), it is resized to 80 mm across, and a message tells you the original size.
+- Very detailed models (over 300,000 triangles) are refused; simplify them in a tool like Blender or Meshmixer first. Big models can also make a design too large for the browser's autosave, so use **Save project** to keep those.
 
 ### About the gear
 
