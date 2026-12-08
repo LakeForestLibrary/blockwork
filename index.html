@@ -51,9 +51,15 @@
         <div class="menu-wrap">
           <button data-action="make-menu" title="Make something from your design">Make ▾</button>
           <div class="menu" id="make-menu" hidden>
+            <div class="menu-heading">Print &amp; make</div>
             <button data-action="make-cutter"><b>Cookie cutter</b><small>From the selected shapes, or draw one</small></button>
-            <button data-action="make-beads"><b>Bead pattern</b><small>Fuse-bead pattern of the design seen from above</small></button>
-            <button data-action="make-paper"><b>Paper model</b><small>Unfold into pieces to print, cut, fold and glue</small></button>
+            <button data-action="make-stamp"><b>Stamp</b><small>A raised, mirrored design on a block</small></button>
+            <button data-action="make-loop"><b>Hanging loop</b><small>Turn the selected design into an ornament</small></button>
+            <div class="menu-heading">Show &amp; share</div>
+            <button data-action="make-coloring"><b>Coloring page</b><small>Line drawing to print and color in</small></button>
+            <button data-action="make-blueprint"><b>Blueprint</b><small>Front, top and side views with sizes</small></button>
+            <button data-action="make-gif"><b>Turntable GIF</b><small>A spinning animation to share or show</small></button>
+            <button data-action="make-phone"><b>Phone preview</b><small>A QR code that opens the design in 3D</small></button>
           </div>
         </div>
       </div>
@@ -91,6 +97,13 @@
       </div>
     </nav>
   </header>
+
+  <div id="view-banner" class="view-banner" hidden>
+    <img src="assets/lake-forest-library-logo.png" alt="Lake Forest Library" height="34">
+    <div class="view-text"><b id="view-title">Shared design</b><small>Drag to spin it, pinch or scroll to zoom</small></div>
+    <button id="view-spin">Pause</button>
+    <button id="view-edit" class="primary">Edit a copy</button>
+  </div>
 
   <main class="layout">
     <section class="stage">
@@ -204,7 +217,7 @@
           <li><b>Text</b>: type a message (Enter for a new line) and pick a font from the list.</li>
           <li><b>Edges</b>: boxes, cylinders, text and other flat shapes can have <b>rounded</b> or <b>chamfered</b> edges in exact millimetres.</li>
           <li><b>Import</b> STL, OBJ or SVG files, or drag them onto the workplane. SVG drawings become flat pieces; change H to make them thicker.</li>
-          <li><b>Make</b>: turn your design into a <b>cookie cutter</b>, a <b>bead pattern</b> or a <b>paper model</b> to print and fold.</li>
+          <li><b>Make</b>: turn your design into a <b>cookie cutter</b>, a <b>stamp</b> or an <b>ornament</b>; print a <b>coloring page</b> or <b>blueprint</b>; make a <b>turntable GIF</b>; or share a <b>phone preview</b> QR code.</li>
           <li><b>Save / Export → STL or OBJ</b> for 3D printing or other 3D apps (Z is up, units are mm).</li>
         </ul>
         <h3>Mouse</h3>

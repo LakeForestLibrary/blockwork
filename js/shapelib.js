@@ -784,6 +784,132 @@ export function extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SIDES }) {
       return parts.length ? merge(parts) : new THREE.BoxGeometry(1, 1, 1);
     },
   });
+  add('stamp', { label: 'Stamp', cat: 'maker', size: [40, 10, 30], color: '#6d4c41', special: 'stamp', fixedSize: true,
+    params: { size: 100, relief: 2, base: 8, margin: 3, corner: 2 },
+    spec: [
+      { key: 'size', label: 'Size %', type: 'number', min: 20, max: 400, step: 5 },
+      { key: 'relief', label: 'Raised by (mm)', type: 'number', min: 0.6, max: 6, step: 0.1 },
+      { key: 'base', label: 'Block thickness (mm)', type: 'number', min: 2, max: 40, step: 0.5 },
+      { key: 'margin', label: 'Border (mm)', type: 'number', min: 0, max: 20, step: 0.5 },
+      { key: 'corner', label: 'Corner radius (mm)', type: 'number', min: 0, max: 20, step: 0.5 },
+      { key: '_note', type: 'note', text: () => 'The design is mirrored on the stamp, so it prints the right way round. Print it design-side up. Lines thinner than about 1 mm may not stamp well.' },
+    ] }, {
+    build: (p) => {
+      const a = assets.get(p.asset);
+      if (!a) return new THREE.BoxGeometry(1, 1, 1);
+      const mm = a.mmPerPx * num(p.size, 20, 400, 100) / 100;
+      const base = num(p.base, 2, 40, 8), relief = num(p.relief, 0.6, 6, 2), margin = num(p.margin, 0, 20, 3);
+      const src = unpackMask(a.data, a.w * a.h);
+      const mirrored = new Uint8Array(a.w * a.h);
+      for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) mirrored[y * a.w + (a.w - 1 - x)] = src[y * a.w + x];
+      const W = a.w * mm + 2 * margin, D = a.h * mm + 2 * margin;
+      const block = new THREE.ExtrudeGeometry(roundCorners(rectPts(W, D), num(p.corner, 0, 20, 2)), { depth: base, bevelEnabled: false, curveSegments: 12 })
+        .rotateX(-Math.PI / 2);
+      const raised = extrudeMask(mirrored, a.w, a.h, mm, relief, base - 0.01);
+      return raised ? merge([block, raised]) : block;
+    },
+  });
+
+  // ================= ornaments (seasonal templates, each with a hanging loop)
+  // Each template is an inside(x, y) test in a -1..1 box (y up); it is drawn at high resolution,
+  // joined with a loop (or a hole) at the top, and traced into a smooth outline.
+  const capsule = (x, y, ax, ay, bx, by, r) => {
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return (x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2 < r * r;
+  };
+  const circ = (x, y, cx, cy, r) => (x - cx) ** 2 + (y - cy) ** 2 < r * r;
+  const inPoly = (x, y, pts) => {
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const starPts = (n, R, r, cy = 0) => Array.from({ length: n * 2 }, (_, i) => {
+    const a = Math.PI / 2 + (i * Math.PI) / n, rr = i % 2 ? r : R;
+    return [Math.cos(a) * rr, cy + Math.sin(a) * rr];
+  });
+  const TEMPLATES = {
+    bauble: ['Bauble', '#c62828', (x, y) => circ(x, y, 0, -0.12, 0.84) || (Math.abs(x) < 0.2 && y > 0.6 && y < 0.88)],
+    snowflake: ['Snowflake', '#81d4fa', (x, y) => {
+      if (circ(x, y, 0, 0, 0.2)) return true;
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3, c = Math.cos(a), s2 = Math.sin(a);
+        if (capsule(x, y, 0, 0, c * 0.92, s2 * 0.92, 0.075)) return true;
+        for (const [d, len] of [[0.5, 0.3], [0.75, 0.2]]) {
+          const bx = c * d, by = s2 * d;
+          for (const side of [1, -1]) {
+            const b = a + side * Math.PI / 4;
+            if (capsule(x, y, bx, by, bx + Math.cos(b) * len, by + Math.sin(b) * len, 0.06)) return true;
+          }
+        }
+      }
+      return false;
+    }],
+    tree: ['Tree', '#2e7d32', (x, y) => inPoly(x, y, [[0, 0.95], [0.45, 0.35], [-0.45, 0.35]]) || inPoly(x, y, [[0, 0.62], [0.66, -0.15], [-0.66, -0.15]])
+      || inPoly(x, y, [[0, 0.22], [0.86, -0.65], [-0.86, -0.65]]) || (Math.abs(x) < 0.15 && y > -0.95 && y <= -0.6)],
+    bell: ['Bell', '#f9a825', (x, y) => {
+      if (circ(x, y, 0, -0.84, 0.13) || circ(x, y, 0, 0.78, 0.12)) return true;
+      if (y < -0.72 || y > 0.72) return false;
+      const t = (0.72 - y) / 1.44; // 0 at the top, 1 at the rim
+      const half = 0.22 + 0.25 * t + 0.45 * t ** 4;
+      return Math.abs(x) < half;
+    }],
+    gingerbread: ['Gingerbread', '#a1662f', (x, y) => circ(x, y, 0, 0.62, 0.3) || capsule(x, y, 0, 0.25, 0, -0.3, 0.34)
+      || capsule(x, y, -0.68, 0.18, 0.68, 0.18, 0.15) || capsule(x, y, -0.12, -0.4, -0.45, -0.92, 0.17) || capsule(x, y, 0.12, -0.4, 0.45, -0.92, 0.17)],
+    snowman: ['Snowman', '#eceff1', (x, y) => circ(x, y, 0, -0.5, 0.47) || circ(x, y, 0, 0.13, 0.34) || circ(x, y, 0, 0.6, 0.25)],
+    star: ['Star', '#ffca28', (x, y) => inPoly(x, y, starPts(5, 0.98, 0.42, -0.08))],
+    heart: ['Heart', '#e53935', (x, y) => {
+      const u = x / 0.78, v = (y + 0.1) / 0.78;
+      return (u * u + v * v - 1) ** 3 - u * u * v ** 3 < 0;
+    }],
+    flower: ['Flower', '#ec407a', (x, y) => {
+      if (circ(x, y, 0, 0, 0.32)) return true;
+      for (let k = 0; k < 6; k++) { const a = Math.PI / 2 + (k * Math.PI) / 3; if (circ(x, y, Math.cos(a) * 0.52, Math.sin(a) * 0.52, 0.32)) return true; }
+      return false;
+    }],
+    egg: ['Egg', '#ba68c8', (x, y) => { const rx = 0.62 * (1 - 0.14 * y); return Math.abs(y) < 0.86 && (x / rx) ** 2 + (y / 0.86) ** 2 < 1; }],
+    pumpkin: ['Pumpkin', '#ef6c00', (x, y) => [[0, 0.46], [-0.4, 0.42], [0.4, 0.42]].some(([cx, rx]) => ((x - cx) / rx) ** 2 + ((y + 0.12) / 0.62) ** 2 < 1)
+      || (x > -0.09 && x < 0.11 && y > 0.4 && y < 0.78)],
+    leaf: ['Leaf', '#d84315', (x, y) => (((x - 0.55) ** 2 + y ** 2 < 1 && (x + 0.55) ** 2 + y ** 2 < 1) && y > -0.83) || capsule(x, y, 0, -0.8, 0.08, -0.98, 0.05)],
+    sun: ['Sun', '#ffb300', (x, y) => {
+      const r = Math.hypot(x, y), a = Math.atan2(y, x);
+      return r < 0.52 + 0.36 * Math.max(0, Math.cos(6 * a)) ** 4;
+    }],
+  };
+
+  const ornamentOutline = (inside, loop) => {
+    const R = 1.25, res = 320; // the grid covers -R..R, leaving room for the loop
+    // Highest point of the design along the centre line, to hang the loop from.
+    let top = 0;
+    for (let y = 1.1; y > -1; y -= 0.002) if (inside(0, y)) { top = y; break; }
+    const ring = (x, y) => { const d = Math.hypot(x, y - (top + 0.11)); return d < 0.17 && d > 0.085; };
+    const hole = (x, y) => Math.hypot(x, y - (top - 0.13)) < 0.065;
+    const test = loop === 'loop' ? (x, y) => inside(x, y) || ring(x, y)
+      : loop === 'hole' ? (x, y) => inside(x, y) && !hole(x, y)
+        : inside;
+    const mask = new Uint8Array(res * res);
+    for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
+      const x = ((i + 0.5) / res) * 2 * R - R, y = R - ((j + 0.5) / res) * 2 * R;
+      if (test(x, y)) mask[j * res + i] = 1;
+    }
+    return maskToShapes(mask, res, res, { tolerance: 1 }).map((sh) => {
+      const pts = (flatPts) => { const out = []; for (let i = 0; i < flatPts.length; i += 2) out.push(V2(flatPts[i] / res * 2 * R - R, R - flatPts[i + 1] / res * 2 * R)); return out; };
+      const shape = new THREE.Shape(pts(sh.outer));
+      shape.holes = (sh.holes ?? []).map((hh) => new THREE.Path(pts(hh)));
+      return shape;
+    });
+  };
+  for (const [name, [label, color, inside]] of Object.entries(TEMPLATES)) {
+    const key = `orn${name[0].toUpperCase()}${name.slice(1)}`; // e.g. ornBauble (keeps clear of the basic Egg, Star, Heart)
+    add(key, { label, cat: 'ornaments', size: [60, 4, 60], color, natural: 'flat', ...edges({ loop: 'loop' }),
+      spec: [{ key: 'loop', label: 'Hang it by', type: 'select', options: [['loop', 'A loop on top'], ['hole', 'A hole near the top'], ['none', 'Nothing']] }] }, {
+      outline: (p) => ornamentOutline(inside, p.loop),
+    });
+  }
+
   add('litho', { label: 'Lithophane', cat: 'maker', size: [100, 3, 75], color: '#f5f5f5', special: 'litho', hidden: false,
     params: { base: 27, invert: 'no' },
     spec: [

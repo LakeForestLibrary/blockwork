@@ -10,7 +10,8 @@ import { combine, bakeGeometry } from './csg.js';
 import { openScribble, MM_PER_PX } from './scribble.js';
 import { assetsUsedBy, registerAssets } from './assets.js';
 import { importFile, IMPORT_TYPES } from './importers.js';
-import { cutterFromObjects, openBeadPattern, openPaperCraft } from './crafts.js';
+import { outlineFromObjects } from './crafts.js';
+import { openDrawing, openTurntable, openPhonePreview, linkToDesign } from './showcase.js';
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
 
 // Fast picking on big imported models.
@@ -304,8 +305,10 @@ function commit() {
 const withAssets = (state) => ({ ...state, assets: assetsUsedBy(state.objects) });
 
 let autosaveTimer;
+let viewMode = false;
 let warnedFull = false;
 function autosave() {
+  if (viewMode) return; // never overwrite someone's own work with a design they're only looking at
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(() => {
     try {
@@ -356,6 +359,7 @@ function pick(clientX, clientY) {
 let press = null;
 
 function onPointerDown(e) {
+  if (viewMode) return; // shared view: just look around
   if (e.button !== 0) return;
   if (ruler.active) { press = { x: e.clientX, y: e.clientY, hit: null, ruler: true }; return; }
   if (gizmo.object && gizmo.axis) { controls.enabled = false; return; }
@@ -430,6 +434,10 @@ async function addShape(key, clientX, clientY) {
     const n = buildShapeGeometry(type, params).natural;
     size.copy(n);
     if (def.natural === true) size.multiplyScalar(Math.max(...def.size) / Math.max(n.x, n.y, n.z));
+    if (def.natural === 'flat') { // flat pieces (ornaments): fit the outline, keep the thickness
+      size.multiplyScalar(Math.max(def.size[0], def.size[2]) / Math.max(n.x, n.z));
+      size.y = def.size[1];
+    }
   } else if (def.fitWidth) {
     if (type === 'text') await loadFont(params.font).catch(() => {});
     const n = buildShapeGeometry(type, params).natural;
@@ -770,7 +778,7 @@ function scaleRulerDots() {
   for (const d of dots) d.scale.setScalar(camera.position.distanceTo(d.position) * 0.004);
 }
 
-// ---------------------------------------------------------------- makers: cookie cutters, bead patterns, paper models
+// ---------------------------------------------------------------- makers: cookie cutters, stamps, loops, drawings, GIFs, phone previews
 function toggleMenu(sel) {
   const menu = $(sel);
   const open = menu.hidden;
@@ -781,45 +789,82 @@ function toggleMenu(sel) {
 
 /** The shapes a maker should use: the selection, or everything if nothing is selected. */
 const makerObjects = () => (selection.size ? [...selection] : world.children).filter((o) => !o.userData.hole);
+const docName = () => $('#doc-name').value || 'My design';
 
-async function makeCutter() {
-  let objs = [...selection].filter((o) => !o.userData.hole);
-  let temp = null;
-  if (!objs.length) {
-    // Nothing selected: draw the outline instead.
-    toast('Draw the outline for your cookie cutter');
-    const params = await openScribble();
-    if (!params) return;
-    const n = buildShapeGeometry('scribble', params).natural;
-    temp = new THREE.Mesh(buildShapeGeometry('scribble', params).geometry);
-    temp.scale.set(n.x * MM_PER_PX, 5, n.z * MM_PER_PX);
-    temp.userData = { color: '#000', hole: false };
-    temp.updateMatrixWorld();
-    objs = [temp];
-  }
-  const res = cutterFromObjects(objs, $('#doc-name').value);
-  if (!res) { toast('Nothing to make a cutter from'); return; }
-  const def = SHAPES.cutter;
+/** The selected solids, or (if nothing is selected) a quick drawing made with the Scribble pad. */
+async function selectedOrDrawn(prompt) {
+  const objs = [...selection].filter((o) => !o.userData.hole);
+  if (objs.length) return { objs, drawn: false };
+  toast(prompt);
+  const params = await openScribble();
+  if (!params) return null;
+  const n = buildShapeGeometry('scribble', params).natural;
+  const temp = new THREE.Mesh(buildShapeGeometry('scribble', params).geometry);
+  temp.scale.set(n.x * MM_PER_PX, 5, n.z * MM_PER_PX);
+  temp.userData = { color: '#000', hole: false };
+  temp.updateMatrixWorld();
+  return { objs: [temp], drawn: true };
+}
+
+/** Make a cookie cutter or a stamp from an outline seen from above. */
+async function makeFromOutline(type) {
+  const src = await selectedOrDrawn(type === 'cutter' ? 'Draw the outline for your cookie cutter' : 'Draw the design for your stamp');
+  if (!src) return;
+  const res = outlineFromObjects(src.objs, docName(), type === 'stamp' ? 0.2 : 0.25);
+  if (!res) { toast('Nothing to make it from'); return; }
+  const def = SHAPES[type];
   const params = { ...structuredClone(def.params), ...res.params };
-  const size = buildShapeGeometry('cutter', params).natural.clone();
+  const size = buildShapeGeometry(type, params).natural.clone();
   // Put it next to the original shapes (or in the middle when it came from a drawing).
-  const pos = temp
+  const pos = src.drawn
     ? V(0, size.y / 2, 0)
     : V(snap(res.box.max.x + 10 + size.x / 2), size.y / 2, snap((res.box.min.z + res.box.max.z) / 2));
   const matrix = new THREE.Matrix4().compose(pos, new THREE.Quaternion(), size).toArray();
-  const o = makeObject({ type: 'cutter', color: def.color, hole: false, params, matrix });
+  const o = makeObject({ type, color: def.color, hole: false, params, matrix });
   world.add(o);
   select([o]);
   commit();
   views.focus();
-  toast(`Cookie cutter added: ${fmt(size.x)} × ${fmt(size.z)} mm. Change its size and wall in the panel.`);
+  toast(type === 'cutter'
+    ? `Cookie cutter added: ${fmt(size.x)} × ${fmt(size.z)} mm. Change its size and wall in the panel.`
+    : `Stamp added: ${fmt(size.x)} × ${fmt(size.z)} mm, with the design mirrored so it stamps the right way round.`);
 }
 
-function openMaker(kind) {
+/** Add a hanging loop to the selected design and join them into one piece. */
+function addHangingLoop() {
+  const objs = [...selection];
+  const solids = objs.filter((o) => !o.userData.hole);
+  if (!solids.length) { toast('Select the design to hang first (or pick an ornament template)'); return; }
+  const box = new THREE.Box3();
+  solids.forEach((o) => box.expandByObject(o, true));
+  const sz = box.getSize(V());
+  const standing = sz.y > Math.max(sz.x, sz.z) * 0.6; // tall models get the loop on top, flat ones at the back edge
+  const ring = 10, overlap = 1.5;
+  const thick = Math.min(Math.max(standing ? sz.z : sz.y, 1.5), 4);
+  const pos = standing
+    ? V((box.min.x + box.max.x) / 2, box.max.y + ring / 2 - overlap, (box.min.z + box.max.z) / 2)
+    : V((box.min.x + box.max.x) / 2, box.min.y + thick / 2, box.min.z - ring / 2 + overlap);
+  const quat = standing ? new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2) : new THREE.Quaternion();
+  const matrix = new THREE.Matrix4().compose(pos, quat, V(ring, thick, ring)).toArray();
+  const loop = makeObject({ type: 'tube', color: solids[0].userData.color, hole: false, params: { wall: 45 }, matrix });
+  world.add(loop);
+  select([...objs, loop]);
+  groupSelected();
+  toast('Hanging loop added and joined on. Ungroup if you want to move it.');
+}
+
+function openShow(kind) {
   const objs = makerObjects();
-  const name = $('#doc-name').value || 'design';
-  const used = selection.size ? `${objs.length} selected shape${objs.length === 1 ? '' : 's'}` : 'whole design';
-  const problem = kind === 'beads' ? openBeadPattern(objs, name, used) : openPaperCraft(objs, name, used);
+  let problem = null;
+  if (kind === 'coloring' || kind === 'blueprint') problem = openDrawing(objs, docName(), kind);
+  else if (kind === 'turntable') problem = openTurntable(objs, docName());
+  if (problem) toast(problem);
+}
+
+async function phonePreview() {
+  const objs = selection.size ? [...selection] : world.children;
+  const state = { name: docName(), objects: objs.map(stateOf) };
+  const problem = await openPhonePreview(state, (type) => paramsFor(type, {}), docName());
   if (problem) toast(problem);
 }
 
@@ -968,7 +1013,10 @@ function fitView(objs = world.children, dir) {
   if (box.isEmpty()) box.set(V(-60, 0, -60), V(60, 20, 60));
   const center = box.getCenter(V());
   const radius = Math.max(box.getSize(V()).length() / 2, 15);
-  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
+  // Fit both ways, so tall phone screens see the whole design too.
+  const vHalf = THREE.MathUtils.degToRad(camera.fov / 2);
+  const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+  const dist = radius / Math.sin(Math.min(vHalf, hHalf)) * 1.05;
   const d = dir ?? camera.position.clone().sub(controls.target).normalize();
   camera.position.copy(center).addScaledVector(d, dist);
   controls.target.copy(center);
@@ -1269,9 +1317,13 @@ const actions = {
   drop: dropToPlane,
   ruler: () => setRuler(!ruler.active),
   'make-menu': () => toggleMenu('#make-menu'),
-  'make-cutter': () => makeCutter(),
-  'make-beads': () => openMaker('beads'),
-  'make-paper': () => openMaker('paper'),
+  'make-cutter': () => makeFromOutline('cutter'),
+  'make-stamp': () => makeFromOutline('stamp'),
+  'make-loop': () => addHangingLoop(),
+  'make-coloring': () => openShow('coloring'),
+  'make-blueprint': () => openShow('blueprint'),
+  'make-gif': () => openShow('turntable'),
+  'make-phone': () => phonePreview(),
 };
 
 document.addEventListener('click', (e) => {
@@ -1300,6 +1352,7 @@ $('#doc-name').addEventListener('change', commit);
 
 // ---------------------------------------------------------------- keyboard
 addEventListener('keydown', (e) => {
+  if (viewMode) return;
   if (e.target.closest?.('input, select, textarea') || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
@@ -1344,7 +1397,7 @@ const KEYWORDS = {
   roundedRect: 'plate tile', roundedPolygon: 'hexagon plate tile', crescent: 'moon', lightning: 'bolt flash', check: 'tick yes',
   plus: 'cross add first aid', speech: 'talk chat comic', badge: 'seal medal rosette award', puzzle: 'jigsaw', rack: 'gear linear',
   pegHole: 'socket', snapClip: 'clip hook cantilever latch', hinge: 'door lid', pipeElbow: 'tube bend', pipeTee: 'tube joint t',
-  capsule: 'pill', cutter: 'cookie biscuit baking dough cutter', beads: 'perler hama fuse iron pixel pattern', paper: 'papercraft net fold cut card pepakura unfold', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
+  capsule: 'pill', cutter: 'cookie biscuit baking dough cutter', stamp: 'rubber ink print mirror', hangLoop: 'ornament hook hang loop', ornBauble: 'christmas holiday ball', ornSnowflake: 'winter christmas', ornTree: 'christmas holiday', ornBell: 'christmas holiday', ornGingerbread: 'christmas cookie', ornSnowman: 'winter', ornEgg: 'easter spring', ornFlower: 'spring mothers day', ornPumpkin: 'halloween autumn fall thanksgiving', ornLeaf: 'autumn fall', ornSun: 'summer', ornHeart: 'valentine love', ornStar: 'christmas holiday', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
   octahedron: 'd8 dice', dodecahedron: 'd12 dice', icosahedron: 'd20 dice', polygon: 'hexagon prism', text: 'letters words name',
   scribble: 'draw sketch freehand', roof: 'triangle prism house', roundRoof: 'half cylinder arch', ring: 'washer donut',
 };
@@ -1352,8 +1405,8 @@ const ICONS = {
   scribble: '<path d="M8 34c6-14 10-22 14-18s-6 16 0 18 10-20 16-16-4 14 2 14" fill="none" stroke="#8e24aa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>',
   litho: '<rect x="7" y="9" width="34" height="30" rx="3" fill="#f5f5f5" stroke="#9e9e9e" stroke-width="2"/><circle cx="17" cy="19" r="4" fill="#ffcc80"/><path d="M9 36l11-11 7 7 5-5 7 9z" fill="#78909c"/>',
   cutter: '<path d="M24 41C10 31 6 23 6 16c0-6 5-10 10-10 4 0 7 2 8 5 1-3 4-5 8-5 5 0 10 4 10 10 0 7-4 15-18 25z" fill="none" stroke="#ef5350" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 35C14 28 11 22 11 17c0-3 3-6 6-6 3 0 5 2 7 5 2-3 4-5 7-5 3 0 6 3 6 6 0 5-3 11-13 18z" fill="#f8bbd0" opacity=".6"/>',
-  beads: '<g stroke="rgba(0,0,0,.25)">' + [[8, 8, '#d7262e'], [20, 8, '#f6d42a'], [32, 8, '#2e9a48'], [8, 20, '#2156b8'], [20, 20, '#f4f4f2'], [32, 20, '#d7262e'], [8, 32, '#f6d42a'], [20, 32, '#2e9a48'], [32, 32, '#2156b8']].map(([x, y, c]) => `<circle cx="${x + 4}" cy="${y + 4}" r="5" fill="${c}"/><circle cx="${x + 4}" cy="${y + 4}" r="1.8" fill="#fff"/>`).join('') + '</g>',
-  paper: '<path d="M16 6h16v12h12v16H32v12H16V34H4V18h12z" fill="#fff" stroke="#1a483d" stroke-width="1.6"/><path d="M16 18h16v16H16zM16 18v16M32 18v16" fill="#e2ede9" stroke="#1a483d" stroke-width="1" stroke-dasharray="2 1.5"/>',
+  stamp: '<rect x="8" y="22" width="32" height="14" rx="3" fill="#8d6e63"/><rect x="18" y="8" width="12" height="16" rx="5" fill="#6d4c41"/><path d="M12 40h24" stroke="#e53935" stroke-width="4" stroke-linecap="round"/>',
+  loop: '<circle cx="24" cy="12" r="7" fill="none" stroke="#1a483d" stroke-width="3.5"/><path d="M24 19c-11 0-15 7-15 14 0 6 7 9 15 9s15-3 15-9c0-7-4-14-15-14z" fill="#c62828"/>',
 };
 
 const sectionEls = new Map();
@@ -1378,15 +1431,15 @@ for (const [cat, title] of CATEGORIES) {
       scribble: 'Draw your own shape',
       litho: 'Turn a photo into a lithophane',
       cutter: 'Turn the selected shapes (or a drawing) into a cookie cutter',
-      beads: 'Make a fuse-bead pattern from your design',
-      paper: 'Unfold your design into a paper model to print, cut and fold',
+      stamp: 'Turn the selected shapes (or a drawing) into a stamp, mirrored automatically',
+      loop: 'Add a hanging loop to the selected design',
     }[def.special] ?? `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
     b.innerHTML = `<span class="ph"></span><span>${def.label}</span>`;
     b.addEventListener('click', () => {
       if (def.special === 'litho') $('#litho-input').click();
-      else if (def.special === 'cutter') makeCutter();
-      else if (def.special === 'beads') openMaker('beads');
-      else if (def.special === 'paper') openMaker('paper');
+      else if (def.special === 'cutter') makeFromOutline('cutter');
+      else if (def.special === 'stamp') makeFromOutline('stamp');
+      else if (def.special === 'loop') addHangingLoop();
       else addShape(key);
     });
     b.addEventListener('dragstart', (e) => {
@@ -1459,6 +1512,7 @@ function drawThumb(key) {
   const { geometry, natural } = buildShapeGeometry(type, params);
   const size = V(...def.size);
   if (def.fixedSize || def.natural) size.copy(natural);
+  if (def.natural === 'flat') size.set(natural.x, (def.size[1] / Math.max(def.size[0], def.size[2])) * Math.max(natural.x, natural.z), natural.z);
   else if (def.fitWidth) size.x = (size.z * natural.x) / natural.z;
   const { r, scene: s2, cam } = getThumbKit();
   const mesh = new THREE.Mesh(geometry, makeMaterial({ color: def.color ?? '#90a4ae', hole: def.hole }));
@@ -1519,12 +1573,67 @@ renderer.setAnimationLoop(() => {
 });
 
 // ---------------------------------------------------------------- start up
-try {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved) loadState(JSON.parse(saved));
-} catch (err) {
-  console.warn('Could not restore the autosaved design', err);
+function restoreAutosave() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) loadState(JSON.parse(saved));
+  } catch (err) {
+    console.warn('Could not restore the autosaved design', err);
+  }
 }
+
+// A phone-preview link (#view=…) opens the design to look at, without touching anything saved here.
+async function startViewMode(code) {
+  viewMode = true;
+  document.body.classList.add('view-mode');
+  $('#view-banner').hidden = false;
+  try {
+    const design = await linkToDesign(code);
+    loadState(design);
+    $('#view-title').textContent = design.name || 'Shared design';
+    document.title = `${design.name || 'Shared design'} · Blockwork`;
+    views.home();
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 2.5;
+  } catch (err) {
+    console.error(err);
+    toast('Sorry, this link could not be opened. It may be incomplete.');
+    leaveViewMode(false);
+  }
+}
+
+function leaveViewMode(keepDesign) {
+  viewMode = false;
+  controls.autoRotate = false;
+  document.body.classList.remove('view-mode');
+  $('#view-banner').hidden = true;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!keepDesign) restoreAutosave();
+  commit();
+  autosave();
+  views.home();
+}
+
+$('#view-edit').addEventListener('click', () => {
+  let hasOwn = false;
+  try { hasOwn = (JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}').objects || []).length > 0; } catch { /* ignore */ }
+  if (hasOwn && !confirm('Open this design for editing? It will replace the design saved in this browser.')) return;
+  leaveViewMode(true);
+  toast('This is now your own copy. Have fun!');
+});
+$('#view-spin').addEventListener('click', (e) => {
+  controls.autoRotate = !controls.autoRotate;
+  e.target.textContent = controls.autoRotate ? 'Pause' : 'Spin';
+});
+
+// Also when a shared link is pasted into a tab that already has the app open.
+addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#view=')) startViewMode(location.hash.slice(6));
+});
+
+const sharedCode = location.hash.startsWith('#view=') ? location.hash.slice(6) : null;
+if (sharedCode) startViewMode(sharedCode);
+else restoreAutosave();
 commit();
 views.home();
 updateToolbar();

@@ -271,7 +271,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 fieldset input:disabled { background: var(--bg); color: var(--muted); }
 
 
-/* ---------- makers (bead pattern, paper model) ---------- */
+/* ---------- makers (drawings, GIFs, phone previews) ---------- */
 .craft { border: 0; border-radius: 14px; padding: 18px 20px; width: min(1100px, 96vw); max-height: 94vh; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: none; flex-direction: column; }
 .craft[open] { display: flex; }
 .craft::backdrop { background: rgba(20, 30, 40, .4); }
@@ -304,3 +304,23 @@ fieldset input:disabled { background: var(--bg); color: var(--muted); }
 .print-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; margin-top: 8px; }
 .print-legend .pl i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; border: 1px solid #0003; }
 @media (max-width: 800px) { .craft-body { grid-template-columns: 1fr; } }
+
+.craft-preview.center { display: flex; align-items: center; justify-content: center; }
+.craft-preview img { display: block; max-width: 100%; max-height: 66vh; margin: 0 auto; box-shadow: 0 1px 6px rgba(0,0,0,.18); background: #fff; }
+.craft-preview canvas.qr { width: 300px; height: 300px; image-rendering: pixelated; box-shadow: none; }
+.craft-controls progress { width: 100%; }
+.craft-controls button { align-self: flex-start; }
+
+/* ---------- shared view (phone preview links) ---------- */
+.view-banner {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel);
+  border-bottom: 1px solid var(--line); flex: none;
+}
+.view-banner[hidden] { display: none; }
+.view-text { display: flex; flex-direction: column; line-height: 1.2; margin-right: auto; min-width: 0; }
+.view-text b { color: var(--accent); font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-text small { color: var(--muted); font-size: 12px; }
+body.view-mode .topbar, body.view-mode .sidebar, body.view-mode #empty-hint, body.view-mode .status { display: none !important; }
+body.view-mode .layout { flex-direction: row; }
+body.view-mode .view-buttons [data-view="focus"] { display: none; }
+@media (max-width: 500px) { .view-banner img { display: none; } }

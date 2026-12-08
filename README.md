@@ -6,12 +6,13 @@ There is no build step and no server code. It's three static files plus a few li
 
 ## Features
 
-- **64 shapes** in a searchable palette with collapsible sections:
+- **79 shapes** in a searchable palette with collapsible sections:
   - **Basic shapes**: box, cylinder, sphere, half sphere, cone, pyramid, polygon, wedge, tube, torus, roof, round roof, frustum, paraboloid, capsule, egg, ellipsoid, ring, elbow/arc, pie slice, the four dice solids (tetrahedron, octahedron, dodecahedron, icosahedron) and a gem
   - **Symbols**: star, heart, arrow, plus, crescent moon, lightning bolt, cloud, speech bubble, checkmark, shield, badge/seal, puzzle piece, rounded rectangle, rounded polygon
   - **Text & drawing**: 3D text in 20 fonts, scribble
   - **Mechanical parts**: gear, rack gear, threaded bolt and nut, spring, hinge leaf, snap-fit hook, peg and peg hole, pipe elbow and T-joint, knob, stairs, honeycomb panel
-  - **Library & maker**: keychain tag, bookmark, sign stand, bookend, **Braille** plate, **QR code**, **lithophane** (from a photo)
+  - **Library & maker**: keychain tag, bookmark, sign stand, bookend, **Braille** plate, **QR code**, **lithophane** (from a photo), **cookie cutter**, **stamp**
+  - **Ornaments**: 13 seasonal templates with hanging loops, plus a button that adds a loop to any design
   - **Holes**: box hole, cylinder hole, peg hole
 - **Text**: type a message (Enter for a new line), choose from 20 fonts (classic, bold, stencil, script and pixel styles) and set the line alignment
 - **Rounded (fillet) and chamfered (bevel) edges** in exact millimetres on boxes, cylinders, polygons, tubes, wedges, gears, stars, hearts, text, scribbles and imported SVGs. Edges stay the same size when you resize the shape, and inside groups.
@@ -26,10 +27,14 @@ There is no build step and no server code. It's three static files plus a few li
 - Mirror, drop-to-workplane, duplicate, copy/paste, multi-select
 - Undo / redo
 - Autosaves in the browser; **Save / Open** design files (`.blockwork.json`)
-- **Make menu**, for things you can make without a 3D printer too:
-  - **Cookie cutter**: turns the selected shapes (or a quick drawing) into a cutter with a thin cutting wall and a flat rim. Size, cutting depth, wall and rim are adjustable.
-  - **Bead pattern**: your design seen from above as a fuse-bead pattern, with bead counts per colour, pegboard squares, and printing or downloading as a picture
-  - **Paper model**: unfolds flat-sided shapes into pieces to print, cut out, fold and glue, with numbered glue tabs, on US Letter or A4. Print or save it as a PDF, or download SVG for cutting machines.
+- **Make menu**:
+  - **Cookie cutter**: turns the selected shapes (or a quick drawing) into a cutter with a thin cutting wall and a flat rim. Size, depth, wall and rim are adjustable.
+  - **Stamp**: a raised version of the selected shapes (or a drawing) on a block, mirrored automatically so it stamps the right way round
+  - **Hanging loop**: adds a loop to the selected design and joins it on, turning anything into an ornament. Thirteen ready-made **seasonal ornaments** are in the palette (bauble, snowflake, tree, bell, gingerbread person, snowman, star, heart, flower, egg, pumpkin, leaf, sun), each with a loop or a hole.
+  - **Coloring page**: a clean line drawing of the design to print and colour in, with a name line
+  - **Blueprint**: front, top and side views plus a 3D view, with sizes in mm and a title block
+  - **Turntable GIF**: a looping animation of the design spinning round, for sharing or library screens
+  - **Phone preview**: a QR code that opens the design in 3D on a phone. Nothing is uploaded: the design travels inside the link.
 - **Import** STL, OBJ and SVG files with the Import button or by dragging them onto the workplane. Imported models can be moved, resized, grouped with holes and exported like any other shape, and they are saved inside your project file.
 - **Save / Export** menu: save the project (`.json`), export **STL** (for slicers like Cura, PrusaSlicer, Bambu Studio) or **OBJ** (for Blender and other 3D apps), all Z-up in mm, or a PNG picture. Tick *Only the selected shapes* to export part of a design.
 - Keyboard shortcuts (press `?` in the app)
@@ -93,7 +98,8 @@ js/importers.js   reading STL, OBJ and SVG files
 js/assets.js      storage for imported models inside projects
 js/fonts.js       the font list for the Text shape
 js/shapelib.js    the extended shape collection (symbols, mechanical parts, Braille, QR, lithophane, cookie cutter…)
-js/crafts.js      the Make menu: cookie cutters, bead patterns and paper models
+js/crafts.js      outlines for cookie cutters and stamps, and shared dialog helpers
+js/showcase.js    coloring pages, blueprints, turntable GIFs and phone previews
 js/vendor/qrcode.js  QR code generator by Kazuhiko Arase (MIT)
 fonts/            bundled open-licence fonts (each with its licence file)
 assets/           the Lake Forest Library logo and the site icon
@@ -133,9 +139,11 @@ The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/f
 ### About the Make menu
 
 - The makers use the **selected** shapes, or the whole design if nothing is selected. Holes that aren't grouped are ignored.
-- **Cookie cutters** follow the outline seen from above, so a group with a hole cut through it gives a cutter for the inside edge too. The cutting wall is 1 mm and 15 mm deep by default, with a 5 mm rim. They print rim-down with no supports. Use a food-safe filament, keep them for dry dough, and wash by hand.
-- **Bead patterns** match each colour to the nearest common fuse-bead colour (generic names, not a specific brand). Standard beads are 5 mm and mini beads 2.6 mm. Square pegboards are 29 × 29.
-- **Paper models** work best with flat-sided shapes: boxes, prisms, pyramids, dice, gems, and cylinders with 6–24 sides. Very curved or detailed shapes (spheres, rounded edges, long text) have too many faces and are refused with a tip. Pieces are laid out so nothing overlaps; matching numbers show which edges glue together. Use card stock (160–220 g/m²) and score the dashed lines before folding.
+- **Cookie cutters and stamps** follow the outline seen from above. A cutter's wall is 1 mm and 15 mm deep by default, with a 5 mm rim; it prints rim-down with no supports. Use a food-safe filament, keep cutters for dry dough, and wash by hand. Stamps print design-side up; lines thinner than about 1 mm may not stamp well.
+- **Hanging loops** go on the back edge of flat designs and on top of tall ones. They're joined to the design as a group (ungroup to move the loop).
+- **Coloring pages and blueprints** find the outlines and creases of the shapes and hide the lines that would be out of sight. Print them, or save them as a PDF from the print window, or download a picture.
+- **Turntable GIFs** can be small, medium or large, slow or fast, on a light, white, library-green or dark background.
+- **Phone previews** open on any phone once the app is on GitHub Pages (or another web address). A copy running only on your computer can't be reached by phones. Simple and medium designs fit in a QR code; very detailed ones give a link you can copy and email instead. Imported models, photos, cookie cutters and stamps are left out because they're too big to fit in a link. On the phone, people can spin and zoom the design, and **Edit a copy** opens it in the editor without touching anything they'd saved before.
 
 ### About the gear
 

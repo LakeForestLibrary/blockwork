@@ -68,6 +68,7 @@ export const CATEGORIES = [
   ['text', 'Text & drawing'],
   ['mechanical', 'Mechanical parts'],
   ['maker', 'Library & maker'],
+  ['ornaments', 'Ornaments'],
   ['holes', 'Holes'],
 ];
 Object.assign(SHAPES.wedge, { axis: 'z' });
@@ -336,9 +337,8 @@ for (const [key, x] of Object.entries(extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SI
   if (x.build) builders[key] = x.build;
 }
 
-// Palette buttons that open a maker rather than adding a shape.
-SHAPES.beads = { label: 'Bead pattern', cat: 'maker', size: [0, 0, 0], special: 'beads' };
-SHAPES.paper = { label: 'Paper model', cat: 'maker', size: [0, 0, 0], special: 'paper' };
+// A palette button that adds a hanging loop to the selection (see main.js).
+SHAPES.hangLoop = { label: 'Hanging loop', cat: 'ornaments', size: [0, 0, 0], special: 'loop' };
 
 for (const type of Object.keys(outlines)) {
   if (builders[type]) continue;
@@ -403,7 +403,7 @@ const remember = (key, value) => {
 export function buildShapeGeometry(type, params, size) {
   if (!builders[type]) throw new Error(`Unknown shape: ${type}`);
   const p = paramsFor(type, params);
-  if (['mesh', 'svg', 'litho', 'cutter'].includes(type) && !assets.has(p.asset)) {
+  if (['mesh', 'svg', 'litho', 'cutter', 'stamp'].includes(type) && !assets.has(p.asset)) {
     return normalize(new THREE.BoxGeometry(1, 1, 1)); // data missing: show a stand-in, but don't remember it
   }
   const fontKey = type === 'text' ? `${isFontLoaded(p.font) ? 'f' : 'nof'}:` : '';
