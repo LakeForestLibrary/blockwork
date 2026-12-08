@@ -32,7 +32,7 @@
       <div class="tool-group">
         <button data-action="new" title="New design">New</button>
         <button data-action="open" title="Open a saved Blockwork project (.json)">Open</button>
-        <button data-action="import" title="Add an STL, OBJ or SVG file to this design (you can also drag files onto the workplane)">Import</button>
+        <button data-action="import" title="Add an STL, OBJ or SVG file, or a photo (becomes a lithophane). You can also drag files onto the workplane.">Import</button>
         <div class="menu-wrap">
           <button data-action="export-menu" class="primary" title="Save your project or export a 3D file (STL, OBJ)">Save / Export ▾</button>
           <div class="menu" id="export-menu" hidden>
@@ -104,6 +104,7 @@
     <aside class="sidebar">
       <section class="panel">
         <h2>Shapes</h2>
+        <input id="shape-search" class="shape-search" type="search" placeholder="Search shapes (e.g. gear, braille, dice)" aria-label="Search shapes">
         <div id="palette" class="palette"></div>
       </section>
 
@@ -123,7 +124,7 @@
           <button id="btn-edit-scribble" class="wide-button" hidden>✏️ Edit drawing</button>
           <div id="transform-fields">
             <fieldset>
-              <legend>Size (mm)</legend>
+              <legend id="size-legend">Size (mm)</legend>
               <label>W <input type="number" data-field="size-w" min="0.1" step="1"></label>
               <label>L <input type="number" data-field="size-l" min="0.1" step="1"></label>
               <label>H <input type="number" data-field="size-h" min="0.1" step="1"></label>
@@ -227,7 +228,8 @@
   </dialog>
 
   <input type="file" id="file-input" accept=".json,application/json" hidden>
-  <input type="file" id="import-input" accept=".stl,.obj,.svg,image/svg+xml" multiple hidden>
+  <input type="file" id="litho-input" accept="image/*" hidden>
+  <input type="file" id="import-input" accept=".stl,.obj,.svg,image/svg+xml,image/*" multiple hidden>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

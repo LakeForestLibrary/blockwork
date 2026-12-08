@@ -6,7 +6,13 @@ There is no build step and no server code. It's three static files plus a few li
 
 ## Features
 
-- 19 starter shapes: box, cylinder, sphere, half sphere, cone, pyramid, polygon, wedge, tube, torus, **gear**, star, heart, 3D text, **scribble**, box hole, cylinder hole
+- **64 shapes** in a searchable palette with collapsible sections:
+  - **Basic shapes**: box, cylinder, sphere, half sphere, cone, pyramid, polygon, wedge, tube, torus, roof, round roof, frustum, paraboloid, capsule, egg, ellipsoid, ring, elbow/arc, pie slice, the four dice solids (tetrahedron, octahedron, dodecahedron, icosahedron) and a gem
+  - **Symbols**: star, heart, arrow, plus, crescent moon, lightning bolt, cloud, speech bubble, checkmark, shield, badge/seal, puzzle piece, rounded rectangle, rounded polygon
+  - **Text & drawing**: 3D text in 20 fonts, scribble
+  - **Mechanical parts**: gear, rack gear, threaded bolt and nut, spring, hinge leaf, snap-fit hook, peg and peg hole, pipe elbow and T-joint, knob, stairs, honeycomb panel
+  - **Library & maker**: keychain tag, bookmark, sign stand, bookend, **Braille** plate, **QR code**, **lithophane** (from a photo)
+  - **Holes**: box hole, cylinder hole, peg hole
 - **Text**: type a message (Enter for a new line), choose from 20 fonts (classic, bold, stencil, script and pixel styles) and set the line alignment
 - **Rounded (fillet) and chamfered (bevel) edges** in exact millimetres on boxes, cylinders, polygons, tubes, wedges, gears, stars, hearts, text, scribbles and imported SVGs. Edges stay the same size when you resize the shape, and inside groups.
 - **Shape settings** in the side panel: gear teeth and centre hole, number of sides for cylinders, cones, pyramids and polygons, star points, tube wall thickness, text
@@ -82,6 +88,8 @@ js/scribble.js    the drawing dialog and the code that traces drawings into outl
 js/importers.js   reading STL, OBJ and SVG files
 js/assets.js      storage for imported models inside projects
 js/fonts.js       the font list for the Text shape
+js/shapelib.js    the extended shape collection (symbols, mechanical parts, Braille, QR, lithophane…)
+js/vendor/qrcode.js  QR code generator by Kazuhiko Arase (MIT)
 fonts/            bundled open-licence fonts (each with its licence file)
 assets/           the Lake Forest Library logo and the site icon
 ```
@@ -108,6 +116,15 @@ These are true geometric fillets and chamfers on each shape's own edges. Edges t
 
 The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/favicon.png`. The colours are the `--accent` variables at the top of `css/style.css`.
 
+### About the special parts
+
+- **Bolts, nuts, springs, pegs, pipes, hinges, rack gears and Braille** are sized by their settings in millimetres (thread diameter, pitch, turns…). Their W/L/H boxes are locked so the parts stay accurate. Change the settings instead. They still turn and mirror freely, and grouping them is fine.
+- **Threads** use a standard 60° profile. Common sizes: M3 = 3 mm with 0.5 pitch, M4 = 4/0.7, M5 = 5/0.8, M6 = 6/1, M8 = 8/1.25. Threads under about 6 mm are hard for most FDM printers. Nuts have a *fit gap* (0.2 mm by default); increase it if prints are too tight.
+- **Braille** uses uncontracted (Grade 1) English with standard spacing: 2.5 mm between dots and 6.2 mm between cells. The side panel shows the Braille as you type. Contracted (Grade 2) Braille isn't supported.
+- **QR codes** are raised on a plate. Print the code in a contrasting colour, or pause the print at the plate height and swap filament, so phones can scan it.
+- **Lithophanes**: click *Lithophane* or import a photo (PNG, JPG…). The picture is reduced to at most 240 pixels across to keep it quick. Print it standing up, about 3 mm thick, and hold it in front of a light.
+- **Speed**: simple shapes are as light as before. Threads, lithophanes and long text are detailed, so grouping them can take a few seconds on older computers, and the app says so when that happens. Palette pictures are drawn only when you scroll to them.
+
 ### About the gear
 
 The gear has simple trapezoid-style teeth, which are fine for toys and demos. For two gears to mesh, their teeth must be the same size. A gear's outside diameter in mm is *module × (teeth + 2)*, so pick one module (for example 2) and set each gear's W and L to `2 × (teeth + 2)`.
@@ -115,6 +132,7 @@ The gear has simple trapezoid-style teeth, which are fine for toys and demos. Fo
 ## Built with
 
 - [three.js](https://threejs.org/) (MIT) for 3D rendering, controls and STL export
+- [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT) for QR codes. "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
 - [three-bvh-csg](https://github.com/gkjohnson/three-bvh-csg) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT) for combining shapes and holes
 - Fonts: Helvetiker, Optimer, Gentilis and Droid ship with three.js; Archivo Black, Bebas Neue, Fredoka, Saira Stencil One, Bangers, Lobster, Pacifico and Press Start 2P (SIL Open Font License) and Permanent Marker (Apache License 2.0) are from [Google Fonts](https://github.com/google/fonts), with their licences in `fonts/`
 

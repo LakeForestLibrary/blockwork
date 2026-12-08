@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addAsset, encodeMesh } from './assets.js';
+import { addAsset, encodeMesh, bytesToBase64 } from './assets.js';
 import { maskToShapes } from './scribble.js';
 
 const MAX_TRIANGLES = 300000;
@@ -117,7 +117,38 @@ async function readSVG(text, name) {
   }
 }
 
-export const IMPORT_TYPES = ['stl', 'obj', 'svg'];
+const IMAGE_TYPES = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
+export const IMPORT_TYPES = ['stl', 'obj', 'svg', ...IMAGE_TYPES];
+
+/** A photo becomes a lithophane: kept as a small greyscale height map (at most 240 px across). */
+async function readImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const MAX = 240;
+    const k = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(4, Math.round(img.naturalWidth * k));
+    const h = Math.max(4, Math.round(img.naturalHeight * k));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; // see-through parts count as light
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    const grey = new Uint8Array(w * h);
+    for (let i = 0; i < grey.length; i++) grey[i] = Math.round(0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]);
+    const asset = addAsset({ kind: 'image', name: file.name, w, h, data: bytesToBase64(grey) });
+    return { type: 'litho', params: { asset }, size: new THREE.Vector3(100, 3, (100 * (h - 1)) / (w - 1)) };
+  } catch {
+    throw new Error('the picture could not be read');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 /** Read a file; resolves with { type, params, size | mmPerPx } or throws a readable error. */
 export async function importFile(file) {
@@ -125,5 +156,6 @@ export async function importFile(file) {
   if (ext === 'stl') return readSTL(await file.arrayBuffer(), file.name);
   if (ext === 'obj') return readOBJ(await file.text(), file.name);
   if (ext === 'svg') return readSVG(await file.text(), file.name);
-  throw new Error('only .stl, .obj and .svg files can be imported');
+  if (IMAGE_TYPES.includes(ext)) return readImage(file);
+  throw new Error('only .stl, .obj, .svg and picture files can be imported');
 }

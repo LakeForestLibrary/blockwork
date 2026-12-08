@@ -4,7 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { SHAPES, buildShapeGeometry, paramsFor, isEdged, edgeLimit } from './shapes.js';
+import { SHAPES, CATEGORIES, buildShapeGeometry, paramsFor, needsSize, edgeLimit } from './shapes.js';
 import { FONTS, loadFont, onFontLoaded, installPreviewFonts, previewStyle, DEFAULT_FONT } from './fonts.js';
 import { combine, bakeGeometry } from './csg.js';
 import { openScribble, MM_PER_PX } from './scribble.js';
@@ -92,6 +92,7 @@ gizmo.addEventListener('objectChange', () => {
   const o = gizmo.object;
   if (o && gizmo.mode === 'scale') {
     for (const a of ['x', 'y', 'z']) if (Math.abs(o.scale[a]) < 0.1) o.scale[a] = 0.1 * (Math.sign(o.scale[a]) || 1);
+    if (SHAPES[o.userData.type]?.fixedSize) lockSize(o);
   }
   updateInspector();
 });
@@ -210,7 +211,7 @@ function stateOf(o) {
   if (u.params) s.params = structuredClone(u.params);
   if (u.children) s.children = structuredClone(u.children);
   // Rounded/chamfered edges are built for a size; remember it so groups keep them exact.
-  if (isEdged(u.type, u.params)) s.size = absScale(o).toArray().map((v) => Math.round(v * 100) / 100);
+  if (needsSize(u.type, u.params)) s.size = absScale(o).toArray().map((v) => Math.round(v * 100) / 100);
   return s;
 }
 
@@ -286,7 +287,7 @@ function loadState(data, selectIds = []) {
 }
 
 function commit() {
-  for (const o of world.children) if (isEdged(o.userData.type, o.userData.params)) refreshGeometry(o);
+  for (const o of world.children) if (needsSize(o.userData.type, o.userData.params)) refreshGeometry(o);
   const json = JSON.stringify(sceneState());
   $('#empty-hint').hidden = world.children.length > 0;
   if (json === current) return;
@@ -423,6 +424,11 @@ async function addShape(key, clientX, clientY) {
     const n = buildShapeGeometry('scribble', params).natural;
     size.x = n.x * MM_PER_PX;
     size.z = n.z * MM_PER_PX;
+  } else if (def.fixedSize || def.natural) {
+    // Sized by its own settings (threads, Braille, pegs…) or by its own proportions (dice, QR…).
+    const n = buildShapeGeometry(type, params).natural;
+    size.copy(n);
+    if (def.natural === true) size.multiplyScalar(Math.max(...def.size) / Math.max(n.x, n.y, n.z));
   } else if (def.fitWidth) {
     if (type === 'text') await loadFont(params.font).catch(() => {});
     const n = buildShapeGeometry(type, params).natural;
@@ -477,9 +483,19 @@ function paste(states = clipboard, offset = 10) {
 
 const duplicate = () => paste([...selection].map(stateOf));
 
+const triangles = (o) => (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+
 function groupSelected() {
   const objs = [...selection];
   if (objs.length < 2) { toast('Select two or more shapes to group'); return; }
+  const total = objs.reduce((t, o) => t + triangles(o), 0);
+  if (total > 25000 && !groupSelected.warned) {
+    // Detailed shapes (threads, photos, long text) take a moment: say so, then let the message show.
+    toast('Combining detailed shapes. This can take a few seconds…');
+    groupSelected.warned = true;
+    setTimeout(() => { groupSelected(); groupSelected.warned = false; }, 60);
+    return;
+  }
   const items = objs.map((o) => { o.updateMatrix(); return { geometry: o.geometry, matrix: o.matrix.clone(), hole: o.userData.hole }; });
   let res;
   try { res = combine(items); } catch (err) { console.error(err); toast('Could not combine these shapes'); return; }
@@ -833,6 +849,11 @@ $('#file-input').addEventListener('change', (e) => {
   e.target.value = '';
   if (files.length) importFiles(files);
 });
+$('#litho-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) importFiles(files);
+});
 $('#import-input').addEventListener('change', (e) => {
   const files = [...e.target.files];
   e.target.value = '';
@@ -950,6 +971,11 @@ for (const input of $$('[data-field]')) {
   });
 }
 
+/** Shapes sized by their settings in mm keep exactly that size (mirroring is still allowed). */
+function lockSize(o, natural = buildShapeGeometry(o.userData.type, o.userData.params).natural) {
+  for (const a of ['x', 'y', 'z']) o.scale[a] = (Math.sign(o.scale[a]) || 1) * natural[a];
+}
+
 /** Change a shape's settings (teeth, sides, text, font, edges, drawing...) and rebuild it. */
 async function applyParams(o, patch) {
   const type = o.userData.type;
@@ -963,11 +989,14 @@ async function applyParams(o, patch) {
   o.userData.params = next;
   const { natural } = buildShapeGeometry(type, next);
   keepBottom(o, () => {
-    if (SHAPES[type]?.fitWidth) {
+    if (SHAPES[type]?.fixedSize) {
+      lockSize(o, natural);
+    } else if (SHAPES[type]?.fitWidth) {
       // Keep the same millimetres per unit so letters / drawings keep their scale.
       const k = Math.abs(o.scale.z) / before.z;
       o.scale.x = (Math.sign(o.scale.x) || 1) * k * natural.x;
       o.scale.z = (Math.sign(o.scale.z) || 1) * k * natural.z;
+      if (SHAPES[type]?.natural === 'exact') o.scale.y = (Math.sign(o.scale.y) || 1) * natural.y; // heights are set in mm
     }
     refreshGeometry(o);
   });
@@ -997,15 +1026,19 @@ function renderParamFields(o) {
 
   for (const f of spec) {
     // (A list of buttons can't sit inside a <label>: clicking the label would press the first one.)
-    const label = document.createElement(f.type === 'font' ? 'div' : 'label');
+    const label = document.createElement(f.type === 'font' || f.type === 'note' ? 'div' : 'label');
     label.className = `param param-${f.type}`;
     const title = document.createElement('span');
-    title.textContent = f.label;
-    label.appendChild(title);
+    title.textContent = f.label ?? '';
+    if (f.label) label.appendChild(title);
     let control;
     let refresh;
 
-    if (f.type === 'font') {
+    if (f.type === 'note') {
+      control = document.createElement('div');
+      control.className = `note-box ${f.className ?? ''}`;
+      refresh = () => { control.textContent = f.text(values()); };
+    } else if (f.type === 'font') {
       control = document.createElement('div');
       control.className = 'font-list';
       control.setAttribute('role', 'listbox');
@@ -1112,6 +1145,12 @@ function updateInspector() {
   for (const b of swatchBox.children) b.classList.toggle('active', allSolid && objs.every((o) => o.userData.color === b.dataset.color));
 
   $('#transform-fields').hidden = !one;
+  const fixed = !!(one && SHAPES[one.userData.type]?.fixedSize);
+  for (const i of $$('[data-field^="size"]')) {
+    i.disabled = fixed;
+    i.title = fixed ? 'This part is sized by its settings above, so it stays accurate.' : '';
+  }
+  $('#size-legend').textContent = fixed ? 'Size (mm) · set by the settings above' : 'Size (mm)';
   $('#align-tools').hidden = objs.length < 2;
   for (const b of $$('[data-distribute]')) b.disabled = objs.length < 3;
   $('#btn-edit-scribble').hidden = !(one && one.userData.type === 'scribble');
@@ -1236,23 +1275,73 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- shape palette
+// Shapes are grouped into collapsible sections with a search box. Thumbnails are drawn
+// only when a button scrolls into view, a few per frame, so a long palette stays quick.
 const palette = $('#palette');
-for (const key of Object.keys(SHAPES).filter((k) => !SHAPES[k].hidden)) {
-  const b = document.createElement('button');
-  const special = SHAPES[key].special;
-  b.draggable = !special;
-  b.dataset.shape = key;
-  b.title = special === 'scribble'
-    ? 'Draw your own shape'
-    : `Add ${SHAPES[key].label.toLowerCase()} (click, or drag onto the workplane)`;
-  b.innerHTML = `<span class="ph"></span><span>${SHAPES[key].label}</span>`;
-  b.addEventListener('click', () => addShape(key));
-  b.addEventListener('dragstart', (e) => {
-    e.dataTransfer.setData('text/plain', key);
-    e.dataTransfer.effectAllowed = 'copy';
-  });
-  palette.appendChild(b);
+const KEYWORDS = {
+  braille: 'accessible tactile blind sign', qr: 'link url website code scan', litho: 'photo picture image light',
+  gem: 'diamond crystal jewel', arcTube: 'torus bend curve arch', pie: 'pacman sector slice wedge', spring: 'coil helix',
+  bolt: 'screw thread m3 m4 m5 m6 m8', nut: 'thread screw', knob: 'dial handle grip', keychain: 'tag key ring fob',
+  bookmark: 'book reading', signStand: 'nameplate plaque sign holder', bookend: 'book shelf l bracket', honeycomb: 'hexagon grid panel',
+  roundedRect: 'plate tile', roundedPolygon: 'hexagon plate tile', crescent: 'moon', lightning: 'bolt flash', check: 'tick yes',
+  plus: 'cross add first aid', speech: 'talk chat comic', badge: 'seal medal rosette award', puzzle: 'jigsaw', rack: 'gear linear',
+  pegHole: 'socket', snapClip: 'clip hook cantilever latch', hinge: 'door lid', pipeElbow: 'tube bend', pipeTee: 'tube joint t',
+  capsule: 'pill', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
+  octahedron: 'd8 dice', dodecahedron: 'd12 dice', icosahedron: 'd20 dice', polygon: 'hexagon prism', text: 'letters words name',
+  scribble: 'draw sketch freehand', roof: 'triangle prism house', roundRoof: 'half cylinder arch', ring: 'washer donut',
+};
+const ICONS = {
+  scribble: '<path d="M8 34c6-14 10-22 14-18s-6 16 0 18 10-20 16-16-4 14 2 14" fill="none" stroke="#8e24aa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>',
+  litho: '<rect x="7" y="9" width="34" height="30" rx="3" fill="#f5f5f5" stroke="#9e9e9e" stroke-width="2"/><circle cx="17" cy="19" r="4" fill="#ffcc80"/><path d="M9 36l11-11 7 7 5-5 7 9z" fill="#78909c"/>',
+};
+
+const sectionEls = new Map();
+const thumbsDone = new Set();
+const thumbQueue = [];
+
+for (const [cat, title] of CATEGORIES) {
+  const keys = Object.keys(SHAPES).filter((k) => !SHAPES[k].hidden && SHAPES[k].cat === cat);
+  if (!keys.length) continue;
+  const details = document.createElement('details');
+  details.className = 'palette-section';
+  details.open = cat === 'basic' || cat === 'text' || cat === 'holes';
+  details.innerHTML = `<summary>${title} <span class="count">${keys.length}</span></summary><div class="palette-grid"></div>`;
+  const grid = details.querySelector('.palette-grid');
+  for (const key of keys) {
+    const def = SHAPES[key];
+    const b = document.createElement('button');
+    b.draggable = !def.special;
+    b.dataset.shape = key;
+    b.dataset.search = `${def.label} ${key} ${title} ${KEYWORDS[key] ?? ''}`.toLowerCase();
+    b.title = def.special === 'scribble' ? 'Draw your own shape'
+      : def.special === 'litho' ? 'Turn a photo into a lithophane'
+        : `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
+    b.innerHTML = `<span class="ph"></span><span>${def.label}</span>`;
+    b.addEventListener('click', () => (def.special === 'litho' ? $('#litho-input').click() : addShape(key)));
+    b.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', key);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+    grid.appendChild(b);
+  }
+  palette.appendChild(details);
+  sectionEls.set(cat, details);
 }
+
+$('#shape-search').addEventListener('input', (e) => {
+  const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+  for (const details of sectionEls.values()) {
+    let shown = 0;
+    for (const b of details.querySelectorAll('[data-shape]')) {
+      const hit = words.every((w) => b.dataset.search.includes(w));
+      b.hidden = !hit;
+      if (hit) shown++;
+    }
+    details.hidden = !shown;
+    if (words.length) details.open = shown > 0;
+  }
+});
+
 viewport.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
 viewport.addEventListener('drop', (e) => {
   e.preventDefault();
@@ -1261,47 +1350,82 @@ viewport.addEventListener('drop', (e) => {
   if (SHAPES[key]) addShape(key, e.clientX, e.clientY);
 });
 
-// Render a small picture of every shape for the palette buttons.
-function renderThumbnails(only) {
+let thumbKit = null; // one small renderer, reused for every thumbnail
+function getThumbKit() {
+  if (thumbKit) return thumbKit;
   const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   r.setPixelRatio(2);
   r.setSize(48, 48);
-  const s = new THREE.Scene();
-  s.add(new THREE.HemisphereLight(0xffffff, 0x8a97a6, 1.8));
+  const scene2 = new THREE.Scene();
+  scene2.add(new THREE.HemisphereLight(0xffffff, 0x8a97a6, 1.8));
   const l = new THREE.DirectionalLight(0xffffff, 2);
   l.position.set(2, 4, 3);
-  s.add(l);
+  scene2.add(l);
   const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
   cam.position.set(1.9, 1.7, 2.6);
   cam.lookAt(0, -0.05, 0);
-  for (const key of only ?? Object.keys(SHAPES).filter((k) => !SHAPES[k].hidden)) {
-    const def = SHAPES[key];
-    if (def.special === 'scribble') {
-      const img = new Image();
-      img.alt = '';
-      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path d="M8 34c6-14 10-22 14-18s-6 16 0 18 10-20 16-16-4 14 2 14" fill="none" stroke="#8e24aa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>');
-      palette.querySelector(`[data-shape="${key}"] :first-child`).replaceWith(img);
-      continue;
-    }
-    const type = def.base ?? key;
-    const { geometry, natural } = buildShapeGeometry(type, type === 'text' ? { text: 'Aa' } : def.params);
-    const size = V(...def.size);
-    if (type === 'text') size.x = (size.z * natural.x) / natural.z;
-    const mesh = new THREE.Mesh(geometry, makeMaterial({ color: def.color, hole: def.hole }));
-    if (def.hole) { mesh.material.opacity = 0.6; }
-    mesh.scale.copy(size).divideScalar(Math.max(size.x, size.y, size.z));
-    s.add(mesh);
-    r.render(s, cam);
-    const img = new Image();
-    img.alt = '';
-    img.src = r.domElement.toDataURL();
-    palette.querySelector(`[data-shape="${key}"] :first-child`).replaceWith(img);
-    s.remove(mesh);
-    mesh.material.dispose();
-  }
-  r.dispose();
-  r.forceContextLoss();
+  thumbKit = { r, scene: scene2, cam };
+  return thumbKit;
 }
+
+function setThumb(key, src) {
+  const slot = palette.querySelector(`[data-shape="${key}"] :first-child`);
+  if (!slot) return;
+  const img = new Image();
+  img.alt = '';
+  img.src = src;
+  slot.replaceWith(img);
+}
+
+function drawThumb(key) {
+  const def = SHAPES[key];
+  if (ICONS[def.special]) {
+    setThumb(key, `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${ICONS[def.special]}</svg>`)}`);
+    return;
+  }
+  const type = def.base ?? key;
+  const params = type === 'text' ? { text: 'Aa' } : def.params;
+  const { geometry, natural } = buildShapeGeometry(type, params);
+  const size = V(...def.size);
+  if (def.fixedSize || def.natural) size.copy(natural);
+  else if (def.fitWidth) size.x = (size.z * natural.x) / natural.z;
+  const { r, scene: s2, cam } = getThumbKit();
+  const mesh = new THREE.Mesh(geometry, makeMaterial({ color: def.color ?? '#90a4ae', hole: def.hole }));
+  if (def.hole) mesh.material.opacity = 0.6;
+  mesh.scale.copy(size).divideScalar(Math.max(size.x, size.y, size.z) || 1);
+  s2.add(mesh);
+  r.render(s2, cam);
+  setThumb(key, r.domElement.toDataURL());
+  s2.remove(mesh);
+  mesh.material.dispose();
+}
+
+function queueThumb(key, again = false) {
+  if (again) thumbsDone.delete(key);
+  if (thumbsDone.has(key)) return;
+  thumbsDone.add(key);
+  thumbQueue.push(key);
+  if (thumbQueue.length === 1) requestAnimationFrame(drainThumbs);
+}
+
+function drainThumbs() {
+  const start = performance.now();
+  while (thumbQueue.length && performance.now() - start < 12) {
+    const key = thumbQueue.shift();
+    try { drawThumb(key); } catch (err) { console.warn(`No thumbnail for ${key}`, err); }
+  }
+  if (thumbQueue.length) requestAnimationFrame(drainThumbs);
+}
+
+const thumbWatcher = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) {
+      queueThumb(e.target.dataset.shape);
+      thumbWatcher.unobserve(e.target);
+    }
+  }
+}, { root: $('.sidebar'), rootMargin: '150px' });
+for (const b of palette.querySelectorAll('[data-shape]')) thumbWatcher.observe(b);
 
 // ---------------------------------------------------------------- resize & render loop
 function resize() {
@@ -1331,7 +1455,6 @@ try {
   console.warn('Could not restore the autosaved design', err);
 }
 commit();
-renderThumbnails();
 views.home();
 updateToolbar();
 
@@ -1345,7 +1468,7 @@ onFontLoaded(() => {
   }
   updateInspector();
 });
-loadFont(DEFAULT_FONT).then(() => renderThumbnails(['text'])).catch(() => {});
+loadFont(DEFAULT_FONT).then(() => { if (thumbsDone.has('text')) queueThumb('text', true); }).catch(() => {});
 for (const id of new Set([...current.matchAll(/"font":"([^"]+)"/g)].map((m) => m[1]))) loadFont(id).catch(() => {});
 installPreviewFonts();
 

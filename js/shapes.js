@@ -11,6 +11,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { assets, decodeMesh } from './assets.js';
 import { getFont, isFontLoaded, DEFAULT_FONT } from './fonts.js';
+import { extraShapes } from './shapelib.js';
 
 // ---------------------------------------------------------------- settings shown in the side panel
 const SIDES = { key: 'sides', label: 'Sides', type: 'number', min: 3, max: 128, step: 1 };
@@ -60,12 +61,33 @@ export const SHAPES = {
   svg:          { label: 'Imported SVG',   size: [0, 5, 0], color: '#26a69a', hidden: true, params: { ...EDGE_DEFAULTS }, spec: [...EDGE_SPEC] },
 };
 
+// Palette sections, in order.
+export const CATEGORIES = [
+  ['basic', 'Basic shapes'],
+  ['symbols', 'Symbols'],
+  ['text', 'Text & drawing'],
+  ['mechanical', 'Mechanical parts'],
+  ['maker', 'Library & maker'],
+  ['holes', 'Holes'],
+];
+Object.assign(SHAPES.wedge, { axis: 'z' });
+for (const [key, cat] of Object.entries({
+  box: 'basic', cylinder: 'basic', sphere: 'basic', halfSphere: 'basic', cone: 'basic', pyramid: 'basic', polygon: 'basic',
+  wedge: 'basic', tube: 'basic', torus: 'basic', gear: 'mechanical', star: 'symbols', heart: 'symbols',
+  text: 'text', scribble: 'text', boxHole: 'holes', cylinderHole: 'holes',
+})) SHAPES[key].cat = cat;
+
 const clampInt = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
 
 /** Shape settings with defaults filled in. */
 export const paramsFor = (type, params) => ({ ...(SHAPES[type]?.params ?? {}), ...(params ?? {}) });
 
 /** Does this shape (with these settings) have rounded or chamfered edges? */
+/** Is this shape built for its exact size (rounded edges, mm corner radii…), so it must be rebuilt when resized? */
+export function needsSize(type, params) {
+  return isEdged(type, params) || !!(SHAPES[type]?.sizeAware && outlines[type]);
+}
+
 export function isEdged(type, params) {
   if (!outlines[type] && type !== 'box') return false;
   const p = paramsFor(type, params);
@@ -203,7 +225,16 @@ const outlines = {
     return [s];
   },
 };
-const SIDEWAYS = new Set(['wedge']); // extruded front-to-back rather than upwards
+const axisOf = (type) => SHAPES[type]?.axis ?? 'up';
+
+/** Size of a shape's flat outline (w x h) and extrusion depth, in mm, for a 3D size. */
+function outlineDims(type, size) {
+  const a = axisOf(type);
+  if (a === 'z') return { w: size.x, h: size.y, depth: size.z };
+  if (a === 'x') return { w: size.z, h: size.y, depth: size.x };
+  return { w: size.x, h: size.z, depth: size.y };
+}
+const defaultDims = (type) => outlineDims(type, new THREE.Vector3(...SHAPES[type].size.map((v) => v || 20)));
 
 // ---------------------------------------------------------------- building
 
@@ -212,7 +243,7 @@ const SIDEWAYS = new Set(['wedge']); // extruded front-to-back rather than upwar
  * stretched to the real width/depth so the rounding or bevel is exactly `edge` mm.
  */
 function extrude(type, shapes, size, edge, style) {
-  const sideways = SIDEWAYS.has(type);
+  const axis = axisOf(type);
   const curveSegments = 32;
   // Work with plain point lists so the outline can be stretched to size.
   const parts = shapes.map((s) => s.extractPoints(curveSegments));
@@ -220,9 +251,8 @@ function extrude(type, shapes, size, edge, style) {
   for (const { shape } of parts) {
     for (const v of shape) { minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); }
   }
-  const [tw, th, depth] = size
-    ? sideways ? [size.x, size.y, size.z] : [size.x, size.z, size.y]
-    : [maxX - minX, maxY - minY, 1];
+  const dims = size ? outlineDims(type, size) : null;
+  const [tw, th, depth] = dims ? [dims.w, dims.h, dims.depth] : [maxX - minX, maxY - minY, 1];
   const sx = tw / (maxX - minX || 1);
   const sy = th / (maxY - minY || 1);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
@@ -242,7 +272,9 @@ function extrude(type, shapes, size, edge, style) {
     bevelOffset: -e,              // keep the outer outline where it was; round inwards
     bevelSegments: style === 'chamfer' ? 1 : 6,
   });
-  return sideways ? g : g.rotateX(-Math.PI / 2);
+  if (axis === 'z') return g;
+  if (axis === 'x') return g.rotateY(Math.PI / 2);
+  return g.rotateX(-Math.PI / 2);
 }
 
 function chamferedBox(w, h, d, c) {
@@ -269,11 +301,15 @@ export function edgeLimit(type, params, size) {
     case 'cylinder': return 0.49 * Math.min(h, small);
     case 'tube': return Math.min(0.49 * h, 0.45 * (Math.min(95, Math.max(2, +p.wall || 28)) / 100) * (small / 2));
     case 'wedge': return 0.2 * Math.min(w, h, d);
+    case 'roundRoof': return 0.49 * Math.min(w, h, d);
     case 'text': {
       const lines = Math.max(1, String(p.text ?? '').split('\n').length);
       return Math.min(0.49 * h, 0.06 * (d / lines));
     }
-    default: return Math.min(0.49 * h, 0.06 * small); // detailed outlines: keep bevels modest
+    default:
+      if (SHAPES[type]?.edgeMax === 'plate') return 0.49 * Math.min(w, h, d);
+      if (axisOf(type) !== 'up') return 0.15 * Math.min(w, h, d);
+      return Math.min(0.49 * h, 0.06 * small); // detailed outlines: keep bevels modest
   }
 }
 
@@ -291,10 +327,19 @@ const builders = {
   torus: () => new THREE.TorusGeometry(0.35, 0.15, 24, 64).rotateX(-Math.PI / 2),
   mesh: (p) => (assets.has(p.asset) ? decodeMesh(assets.get(p.asset).data) : new THREE.BoxGeometry(1, 1, 1)),
 };
+// Bring in the extended collection (shapelib.js).
+for (const [key, x] of Object.entries(extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SIDES }))) {
+  const { specTail, ...def } = x.def;
+  if (specTail) def.spec = [...(def.spec ?? []), ...specTail];
+  SHAPES[key] = def;
+  if (x.outline) outlines[key] = x.outline;
+  if (x.build) builders[key] = x.build;
+}
+
 for (const type of Object.keys(outlines)) {
   if (builders[type]) continue;
   builders[type] = (p) => {
-    const shapes = outlines[type](p);
+    const shapes = outlines[type](p, defaultDims(type));
     if (!shapes?.length) return placeholder(type, p);
     return extrude(type, shapes, null, 0);
   };
@@ -311,14 +356,14 @@ function placeholder(type, p) {
 }
 
 function buildEdged(type, p, size) {
-  const e = Math.min(+p.edge, edgeLimit(type, p, size));
+  const e = isEdged(type, p) ? Math.min(+p.edge, edgeLimit(type, p, size)) : 0;
   const style = p.edgeStyle;
-  if (type === 'box') {
+  if (type === 'box' && e > 0) {
     return style === 'round'
       ? new RoundedBoxGeometry(size.x, size.y, size.z, 6, e)
       : chamferedBox(size.x, size.y, size.z, e);
   }
-  const shapes = outlines[type](p);
+  const shapes = outlines[type](p, outlineDims(type, size));
   if (!shapes?.length) return placeholder(type, p);
   const n = type === 'cylinder' ? clampInt(p.sides, 3, 128, 64) : 99;
   const g = extrude(type, shapes, size, e, style);
@@ -354,14 +399,14 @@ const remember = (key, value) => {
 export function buildShapeGeometry(type, params, size) {
   if (!builders[type]) throw new Error(`Unknown shape: ${type}`);
   const p = paramsFor(type, params);
-  if ((type === 'mesh' || type === 'svg') && !assets.has(p.asset)) {
+  if ((type === 'mesh' || type === 'svg' || type === 'litho') && !assets.has(p.asset)) {
     return normalize(new THREE.BoxGeometry(1, 1, 1)); // data missing: show a stand-in, but don't remember it
   }
   const fontKey = type === 'text' ? `${isFontLoaded(p.font) ? 'f' : 'nof'}:` : '';
   const sharpParams = { ...p, edgeStyle: 'sharp' };
   const sharpKey = `${type}:${fontKey}${JSON.stringify(sharpParams)}`;
   const sharp = cache.get(sharpKey) ?? remember(sharpKey, normalize(builders[type](p)));
-  if (!size || !isEdged(type, p) || (type === 'text' && !isFontLoaded(p.font))) return sharp;
+  if (!size || !needsSize(type, p) || (type === 'text' && !isFontLoaded(p.font))) return sharp;
   const abs = new THREE.Vector3(Math.abs(size.x), Math.abs(size.y), Math.abs(size.z));
   const key = `${sharpKey}|${p.edgeStyle}:${p.edge}|${abs.toArray().map((v) => v.toFixed(2)).join(',')}`;
   if (!cache.has(key)) remember(key, { geometry: normalize(buildEdged(type, p, abs)).geometry, natural: sharp.natural });
