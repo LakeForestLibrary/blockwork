@@ -1,12 +1,14 @@
 :root {
-  --bg: #f3f6fa;
+  --bg: #f3f5f4;
   --panel: #ffffff;
   --line: #dfe5ec;
-  --text: #1d2733;
-  --muted: #6b7785;
-  --accent: #1e88e5;
-  --accent-dark: #1565c0;
-  --accent-soft: #e3f0fc;
+  /* Lake Forest Library colours: forest green and slate grey from the logo */
+  --text: #1f2a27;
+  --muted: #6a6e71;
+  --accent: #1a483d;
+  --accent-dark: #102f28;
+  --accent-soft: #e2ede9;
+  --brand-grey: #76797c;
   --radius: 8px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
@@ -32,7 +34,12 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
   min-height: 56px; display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; flex: none;
   padding: 8px 14px; position: relative; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-logo { height: 40px; width: auto; display: block; }
+.brand-divider { width: 1px; height: 32px; background: var(--line); }
+.brand-app { display: flex; flex-direction: column; line-height: 1.1; color: var(--accent); }
+.brand-app b { font-size: 16px; letter-spacing: .01em; }
+.brand-app small { font-size: 11px; color: var(--brand-grey); letter-spacing: .04em; text-transform: uppercase; }
 .doc-name {
   font: inherit; font-size: 14px; border: 1px solid transparent; border-radius: 6px;
   padding: 5px 8px; width: 170px; background: transparent;
@@ -45,8 +52,16 @@ button.active { background: var(--accent-soft); border-color: var(--accent); col
 .segmented button { border-radius: 0; margin-left: -1px; }
 .segmented button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 .segmented button:last-child { border-radius: 0 6px 6px 0; }
-.snap { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
-.snap select { font: inherit; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.snap-control {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px 0 9px; cursor: pointer;
+}
+.snap-control:hover, .snap-control:focus-within { border-color: var(--accent); color: var(--accent-dark); }
+.snap-control select {
+  font: inherit; font-size: 13px; font-weight: 600; color: inherit; background: var(--accent-soft);
+  border: 0; border-radius: 4px; padding: 4px 4px; margin: 2px 0; cursor: pointer;
+}
+.snap-control select:focus { outline: none; }
 
 .menu-wrap { position: relative; }
 .menu {
@@ -174,7 +189,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 /* ---------- labels in the 3D view ---------- */
 .label-layer { position: absolute; inset: 0; pointer-events: none; }
 .dim-label {
-  background: #fff; border: 1px solid #9fc3e8; color: var(--accent-dark); border-radius: 4px;
+  background: #fff; border: 1px solid #a9c4ba; color: var(--accent-dark); border-radius: 4px;
   padding: 1px 5px; font-size: 11px; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.1);
 }
 .measure-label {
@@ -211,3 +226,26 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .menu button small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
 .menu-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 4px 10px 6px; cursor: pointer; }
 .menu-check:has(input:disabled) { opacity: .5; cursor: default; }
+
+
+/* ---------- text & edge settings ---------- */
+.param[hidden] { display: none !important; }
+.param-textarea, .param-font, .param-select { grid-column: 1 / -1; }
+.param > span { font-size: 12px; color: var(--muted); }
+.param { display: flex; flex-direction: column; gap: 3px; }
+.param textarea, .param select {
+  font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text); background: #fff; resize: vertical; min-width: 0;
+}
+.param select { font-size: 13px; padding: 5px 6px; }
+.font-list {
+  display: flex; flex-direction: column; max-height: 180px; overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 6px; padding: 3px; background: #fff;
+}
+.font-list button {
+  flex: none; line-height: 1.35;
+  border: 0; border-radius: 4px; text-align: left; padding: 6px 8px; font-size: 16px; background: transparent;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.font-list button:hover { background: var(--bg); }
+.font-list button.active { background: var(--accent); color: #fff; }

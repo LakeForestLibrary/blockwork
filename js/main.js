@@ -4,7 +4,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { SHAPES, buildShapeGeometry, paramsFor, loadFont, hasFont } from './shapes.js';
+import { SHAPES, buildShapeGeometry, paramsFor, isEdged, edgeLimit } from './shapes.js';
+import { FONTS, loadFont, onFontLoaded, installPreviewFonts, previewStyle, DEFAULT_FONT } from './fonts.js';
 import { combine, bakeGeometry } from './csg.js';
 import { openScribble, MM_PER_PX } from './scribble.js';
 import { assetsUsedBy, registerAssets } from './assets.js';
@@ -36,7 +37,7 @@ labelRenderer.domElement.className = 'label-layer';
 viewport.appendChild(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xf3f6fa);
+scene.background = new THREE.Color(0xf3f5f4);
 
 const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 6000);
 camera.position.set(150, 170, 230);
@@ -56,14 +57,14 @@ scene.add(fill);
 // Workplane with a 1 mm / 10 mm grid.
 const workplane = new THREE.Mesh(
   new THREE.PlaneGeometry(WORKPLANE, WORKPLANE).rotateX(-Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0xdbe8f5, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+  new THREE.MeshStandardMaterial({ color: 0xe1ebe7, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
 );
 workplane.receiveShadow = true;
 scene.add(workplane);
-const minorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE, 0xb9cde2, 0xb9cde2);
+const minorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE, 0xbfd2ca, 0xbfd2ca);
 minorGrid.material.transparent = true;
 minorGrid.material.opacity = 0.45;
-const majorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE / 10, 0x7fa3c8, 0x7fa3c8);
+const majorGrid = new THREE.GridHelper(WORKPLANE, WORKPLANE / 10, 0x7f9f94, 0x7f9f94);
 minorGrid.position.y = majorGrid.position.y = 0.01;
 scene.add(minorGrid, majorGrid);
 
@@ -147,14 +148,15 @@ function makeMaterial(u) {
     : new THREE.MeshStandardMaterial({ color: u.color, roughness: 0.5, metalness: 0.04 });
 }
 
+let fontsVersion = 0; // bumps when a font arrives, so groups containing text get rebuilt
 const cacheKey = (children) => JSON.stringify(children, (k, v) => (k === 'id' || k === 'color' ? undefined : v))
-  + (JSON.stringify(children).includes('"text"') && hasFont() ? ':font' : '');
+  + (JSON.stringify(children).includes('"text"') ? `:f${fontsVersion}` : '');
 
 function groupGeometry(children) {
   const key = cacheKey(children);
   if (!groupCache.has(key)) {
     const res = combine(children.map((c) => ({
-      geometry: geometryFor(c),
+      geometry: geometryFor(c, c.size ? V(...c.size) : null),
       matrix: new THREE.Matrix4().fromArray(c.matrix),
       hole: c.hole,
     })));
@@ -164,17 +166,32 @@ function groupGeometry(children) {
   return groupCache.get(key);
 }
 
-function geometryFor(state) {
-  return state.type === 'group' ? groupGeometry(state.children).geometry : buildShapeGeometry(state.type, state.params).geometry;
+/** Geometry for a saved description. size (mm) matters only for shapes with rounded/chamfered edges. */
+function geometryFor(state, size) {
+  return state.type === 'group' ? groupGeometry(state.children).geometry : buildShapeGeometry(state.type, state.params, size).geometry;
+}
+
+const absScale = (o) => V(Math.abs(o.scale.x), Math.abs(o.scale.y), Math.abs(o.scale.z));
+
+/** Rebuild an object's geometry from its settings and current size (fillets stay exact after resizing). */
+function refreshGeometry(o) {
+  const g = geometryFor(stateOf(o), absScale(o));
+  if (g === o.geometry) return;
+  if (!g.boundsTree && g.attributes.position.count > 3000) g.computeBoundsTree();
+  o.geometry = g;
 }
 
 /** Create a mesh from a plain, JSON-friendly description. */
 function makeObject(state) {
   const s = structuredClone(state);
-  const geometry = geometryFor(s);
+  const pos = V(), quat = new THREE.Quaternion(), scl = V();
+  new THREE.Matrix4().fromArray(s.matrix).decompose(pos, quat, scl);
+  const geometry = geometryFor(s, V(Math.abs(scl.x), Math.abs(scl.y), Math.abs(scl.z)));
   if (!geometry.boundsTree && geometry.attributes.position.count > 3000) geometry.computeBoundsTree();
   const mesh = new THREE.Mesh(geometry, makeMaterial(s));
-  new THREE.Matrix4().fromArray(s.matrix).decompose(mesh.position, mesh.quaternion, mesh.scale);
+  mesh.position.copy(pos);
+  mesh.quaternion.copy(quat);
+  mesh.scale.copy(scl);
   const id = s.id ?? nextId;
   nextId = Math.max(nextId, id + 1);
   mesh.userData = { id, type: s.type, color: s.color, hole: !!s.hole };
@@ -192,6 +209,8 @@ function stateOf(o) {
   const s = { id: u.id, type: u.type, color: u.color, hole: u.hole, matrix: o.matrix.toArray().map(round) };
   if (u.params) s.params = structuredClone(u.params);
   if (u.children) s.children = structuredClone(u.children);
+  // Rounded/chamfered edges are built for a size; remember it so groups keep them exact.
+  if (isEdged(u.type, u.params)) s.size = absScale(o).toArray().map((v) => Math.round(v * 100) / 100);
   return s;
 }
 
@@ -199,7 +218,7 @@ function refreshLook(o) {
   o.material.dispose();
   o.material = makeMaterial(o.userData);
   o.castShadow = !o.userData.hole;
-  if (selection.has(o)) o.material.emissive.setHex(0x14304d);
+  if (selection.has(o)) o.material.emissive.setHex(0x123a30);
 }
 
 function removeObject(o) {
@@ -229,12 +248,12 @@ function refreshSelection() {
   }
   for (const o of selection) {
     if (!boxHelpers.has(o)) {
-      const h = new THREE.BoxHelper(o, 0x1e88e5);
+      const h = new THREE.BoxHelper(o, 0x1a483d);
       scene.add(h);
       boxHelpers.set(o, h);
     }
   }
-  for (const o of world.children) o.material.emissive.setHex(selection.has(o) ? 0x14304d : 0);
+  for (const o of world.children) o.material.emissive.setHex(selection.has(o) ? 0x123a30 : 0);
   if (selection.size === 1) {
     gizmo.attach([...selection][0]);
     gizmo.setMode(gizmoMode);
@@ -267,6 +286,7 @@ function loadState(data, selectIds = []) {
 }
 
 function commit() {
+  for (const o of world.children) if (isEdged(o.userData.type, o.userData.params)) refreshGeometry(o);
   const json = JSON.stringify(sceneState());
   $('#empty-hint').hidden = world.children.length > 0;
   if (json === current) return;
@@ -404,6 +424,7 @@ async function addShape(key, clientX, clientY) {
     size.x = n.x * MM_PER_PX;
     size.z = n.z * MM_PER_PX;
   } else if (def.fitWidth) {
+    if (type === 'text') await loadFont(params.font).catch(() => {});
     const n = buildShapeGeometry(type, params).natural;
     size.x = (size.z * n.x) / n.z;
   }
@@ -415,6 +436,12 @@ async function addShape(key, clientX, clientY) {
   world.add(o);
   select([o]);
   commit();
+  if (type === 'text') {
+    // Ready to type a message straight away.
+    const box = $('#param-rows textarea');
+    box?.focus();
+    box?.select();
+  }
 }
 
 // ---------------------------------------------------------------- editing operations
@@ -923,62 +950,137 @@ for (const input of $$('[data-field]')) {
   });
 }
 
-/** Change a shape's settings (teeth, sides, text, drawing...) and rebuild it. */
-function applyParams(o, patch) {
+/** Change a shape's settings (teeth, sides, text, font, edges, drawing...) and rebuild it. */
+async function applyParams(o, patch) {
   const type = o.userData.type;
+  const next = { ...(o.userData.params ?? {}), ...patch };
+  if (type === 'text') {
+    // Both fonts are needed to keep the letters the same size when switching.
+    await Promise.all([loadFont(paramsFor(type, o.userData.params).font), loadFont(paramsFor(type, next).font)]).catch(() => {});
+    if (!o.parent) return;
+  }
   const before = buildShapeGeometry(type, o.userData.params).natural;
-  o.userData.params = { ...(o.userData.params ?? {}), ...patch };
-  const { geometry, natural } = buildShapeGeometry(type, o.userData.params);
+  o.userData.params = next;
+  const { natural } = buildShapeGeometry(type, next);
   keepBottom(o, () => {
-    o.geometry = geometry;
     if (SHAPES[type]?.fitWidth) {
       // Keep the same millimetres per unit so letters / drawings keep their scale.
       const k = Math.abs(o.scale.z) / before.z;
       o.scale.x = (Math.sign(o.scale.x) || 1) * k * natural.x;
       o.scale.z = (Math.sign(o.scale.z) || 1) * k * natural.z;
     }
+    refreshGeometry(o);
   });
 }
 
 let paramOwner = null;
+let paramRefresh = null;
+
 function renderParamFields(o) {
   const box = $('#param-rows');
   const spec = o ? SHAPES[o.userData.type]?.spec ?? [] : [];
   box.hidden = !spec.length;
-  if (paramOwner === o && box.dataset.type === o?.userData.type) {
-    // Same object: only refresh values that are not being typed in.
-    for (const input of box.querySelectorAll('input')) {
-      if (document.activeElement !== input) input.value = paramsFor(o.userData.type, o.userData.params)[input.dataset.param];
-    }
-    return;
-  }
+  if (paramOwner === o && box.dataset.type === (o?.userData.type ?? '')) { paramRefresh?.(); return; }
   paramOwner = o;
+  paramRefresh = null;
   box.dataset.type = o?.userData.type ?? '';
   box.innerHTML = '';
   if (!o) return;
-  const values = paramsFor(o.userData.type, o.userData.params);
+  const values = () => paramsFor(o.userData.type, o.userData.params);
+  const rows = [];
+
+  const apply = async (patch) => {
+    await applyParams(o, patch);
+    updateInspector();
+    commit();
+  };
+
   for (const f of spec) {
-    const label = document.createElement('label');
-    label.textContent = f.label;
-    const input = document.createElement('input');
-    input.dataset.param = f.key;
-    input.value = values[f.key];
-    if (f.type === 'number') Object.assign(input, { type: 'number', min: f.min, max: f.max, step: f.step });
-    else input.maxLength = 60;
-    input.addEventListener('change', () => {
-      let v = input.value;
-      if (f.type === 'number') {
-        v = Math.round(Math.min(f.max, Math.max(f.min, parseFloat(v))) / f.step) * f.step;
-        if (!Number.isFinite(v)) { input.value = values[f.key]; return; }
-        input.value = v;
+    // (A list of buttons can't sit inside a <label>: clicking the label would press the first one.)
+    const label = document.createElement(f.type === 'font' ? 'div' : 'label');
+    label.className = `param param-${f.type}`;
+    const title = document.createElement('span');
+    title.textContent = f.label;
+    label.appendChild(title);
+    let control;
+    let refresh;
+
+    if (f.type === 'font') {
+      control = document.createElement('div');
+      control.className = 'font-list';
+      control.setAttribute('role', 'listbox');
+      for (const font of FONTS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.font = font.id;
+        b.setAttribute('role', 'option');
+        b.innerHTML = `<span style='${previewStyle(font)}'>${font.label}</span>`;
+        b.addEventListener('click', (e) => { e.preventDefault(); apply({ font: font.id }); });
+        control.appendChild(b);
       }
-      applyParams(o, { [f.key]: v });
-      updateInspector();
-      commit();
-    });
-    label.appendChild(input);
+      refresh = (v) => {
+        for (const b of control.children) {
+          const on = b.dataset.font === v;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on);
+        }
+      };
+    } else if (f.type === 'select') {
+      control = document.createElement('select');
+      for (const [value, text] of f.options) control.add(new Option(text, value));
+      control.addEventListener('change', () => apply({ [f.key]: control.value }));
+      refresh = (v) => { control.value = v; };
+    } else if (f.type === 'textarea') {
+      control = document.createElement('textarea');
+      control.rows = 3;
+      control.maxLength = 300;
+      control.placeholder = 'Type your message. Press Enter for a new line.';
+      let timer;
+      control.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => apply({ [f.key]: control.value }), 350); // update as you type
+      });
+      control.addEventListener('change', () => { clearTimeout(timer); apply({ [f.key]: control.value }); });
+      refresh = (v) => { if (document.activeElement !== control) control.value = v; };
+    } else {
+      control = document.createElement('input');
+      if (f.type === 'number') Object.assign(control, { type: 'number', min: f.min, max: f.max, step: f.step });
+      else control.maxLength = 60;
+      control.addEventListener('change', () => {
+        let v = control.value;
+        if (f.type === 'number') {
+          v = parseFloat(v);
+          if (!Number.isFinite(v)) { control.value = values()[f.key]; return; }
+          let max = f.max;
+          if (f.key === 'edge') max = Math.min(max, Math.floor(edgeLimit(o.userData.type, o.userData.params, absScale(o)) * 10) / 10);
+          v = Math.round(Math.min(max, Math.max(f.min, v)) / f.step) * f.step;
+          v = Math.round(v * 1000) / 1000;
+          control.value = v;
+        }
+        apply({ [f.key]: v });
+      });
+      refresh = (v) => {
+        if (document.activeElement !== control) control.value = v;
+        if (f.key === 'edge') {
+          const lim = Math.floor(edgeLimit(o.userData.type, o.userData.params, absScale(o)) * 10) / 10;
+          title.textContent = `${f.label} · max ${fmt(lim)}`;
+        }
+      };
+    }
+    control.dataset.param = f.key;
+    label.appendChild(control);
     box.appendChild(label);
+    rows.push({ f, label, refresh });
   }
+
+  paramRefresh = () => {
+    const v = values();
+    for (const { f, label, refresh } of rows) {
+      label.hidden = f.showIf ? !f.showIf(v) : false;
+      refresh(v[f.key]);
+    }
+  };
+  paramRefresh();
 }
 
 $('#btn-edit-scribble').addEventListener('click', async () => {
@@ -986,7 +1088,7 @@ $('#btn-edit-scribble').addEventListener('click', async () => {
   if (!o || o.userData.type !== 'scribble') return;
   const params = await openScribble(o.userData.params);
   if (!params || !o.parent) return;
-  applyParams(o, params);
+  await applyParams(o, params);
   updateInspector();
   commit();
 });
@@ -1233,14 +1335,19 @@ renderThumbnails();
 views.home();
 updateToolbar();
 
-// The text font comes from the CDN; once it arrives, rebuild any text shapes.
-loadFont(import.meta.resolve('three/fonts/helvetiker_bold.typeface.json'))
-  .then(() => {
-    renderThumbnails(['text']);
-    groupCache.clear();
-    if (current.includes('"text"')) loadState(JSON.parse(current), selectedIds());
-  })
-  .catch((err) => console.warn('Text font could not be loaded; text shapes will show as blocks.', err));
+// Fonts download in the background; when one arrives, rebuild the text that uses it.
+onFontLoaded(() => {
+  fontsVersion++;
+  for (const o of world.children) {
+    if (o.userData.type === 'text' || (o.userData.type === 'group' && JSON.stringify(o.userData.children).includes('"text"'))) {
+      keepBottom(o, () => refreshGeometry(o));
+    }
+  }
+  updateInspector();
+});
+loadFont(DEFAULT_FONT).then(() => renderThumbnails(['text'])).catch(() => {});
+for (const id of new Set([...current.matchAll(/"font":"([^"]+)"/g)].map((m) => m[1]))) loadFont(id).catch(() => {});
+installPreviewFonts();
 
 // Handy for debugging from the browser console.
-window.blockwork = { scene, world, camera, controls, select, addShape, groupSelected, ungroupSelected, sceneState, loadState, commit, alignSelected, distributeSelected, setRuler, ruler };
+window.blockwork = { scene, world, camera, controls, select, addShape, applyParams, refreshGeometry, groupSelected, ungroupSelected, sceneState, loadState, commit, alignSelected, distributeSelected, setRuler, ruler };

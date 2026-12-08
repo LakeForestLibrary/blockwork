@@ -7,6 +7,8 @@ There is no build step and no server code. It's three static files plus a few li
 ## Features
 
 - 19 starter shapes: box, cylinder, sphere, half sphere, cone, pyramid, polygon, wedge, tube, torus, **gear**, star, heart, 3D text, **scribble**, box hole, cylinder hole
+- **Text**: type a message (Enter for a new line), choose from 20 fonts (classic, bold, stencil, script and pixel styles) and set the line alignment
+- **Rounded (fillet) and chamfered (bevel) edges** in exact millimetres on boxes, cylinders, polygons, tubes, wedges, gears, stars, hearts, text, scribbles and imported SVGs. Edges stay the same size when you resize the shape, and inside groups.
 - **Shape settings** in the side panel: gear teeth and centre hole, number of sides for cylinders, cones, pyramids and polygons, star points, tube wall thickness, text
 - **Scribble**: draw freehand (pen, filled shapes, eraser) and the drawing becomes a 3D shape. Use **Edit drawing** to change it later.
 - **Align**: line up two or more shapes by their left, centre or right sides (and front/back, top/bottom), or space three or more evenly
@@ -79,6 +81,9 @@ js/csg.js         solid/hole combining (CSG)
 js/scribble.js    the drawing dialog and the code that traces drawings into outlines
 js/importers.js   reading STL, OBJ and SVG files
 js/assets.js      storage for imported models inside projects
+js/fonts.js       the font list for the Text shape
+fonts/            bundled open-licence fonts (each with its licence file)
+assets/           the Lake Forest Library logo and the site icon
 ```
 
 ### Adding a new shape
@@ -93,6 +98,16 @@ In `js/shapes.js`, add an entry to `SHAPES` (label, default size in mm, colour) 
 - If a model comes in tiny or huge (usually because it was made in metres or inches), it is resized to 80 mm across, and a message tells you the original size.
 - Very detailed models (over 300,000 triangles) are refused; simplify them in a tool like Blender or Meshmixer first. Big models can also make a design too large for the browser's autosave, so use **Save project** to keep those.
 
+### About rounded and chamfered edges
+
+Pick **Edges → Rounded** or **Chamfered** in the side panel and set the size in mm. The panel shows the largest size that works for that shape: half the thickness for boxes and cylinders, less for detailed outlines like text and gears, where big bevels would make the outline cross itself.
+
+These are true geometric fillets and chamfers on each shape's own edges. Edges that only appear after **grouping** (for example where a hole cuts through a box) stay sharp. Rounding those would need a full CAD geometry engine, which would make the app many times bigger. A good workaround is to round the edges of the pieces, including holes, before grouping them.
+
+### Changing the branding
+
+The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/favicon.png`. The colours are the `--accent` variables at the top of `css/style.css`.
+
 ### About the gear
 
 The gear has simple trapezoid-style teeth, which are fine for toys and demos. For two gears to mesh, their teeth must be the same size. A gear's outside diameter in mm is *module × (teeth + 2)*, so pick one module (for example 2) and set each gear's W and L to `2 × (teeth + 2)`.
@@ -101,10 +116,10 @@ The gear has simple trapezoid-style teeth, which are fine for toys and demos. Fo
 
 - [three.js](https://threejs.org/) (MIT) for 3D rendering, controls and STL export
 - [three-bvh-csg](https://github.com/gkjohnson/three-bvh-csg) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT) for combining shapes and holes
-- The Helvetiker font that ships with three.js, used for 3D text
+- Fonts: Helvetiker, Optimer, Gentilis and Droid ship with three.js; Archivo Black, Bebas Neue, Fredoka, Saira Stencil One, Bangers, Lobster, Pacifico and Press Start 2P (SIL Open Font License) and Permanent Marker (Apache License 2.0) are from [Google Fonts](https://github.com/google/fonts), with their licences in `fonts/`
 
 Blockwork is an independent project. It is not affiliated with Autodesk or Tinkercad.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The code is MIT licensed. See [LICENSE](LICENSE). The Lake Forest Library logo belongs to Lake Forest Library and isn't covered by that licence. The fonts keep their own licences, which are in the `fonts` folder.

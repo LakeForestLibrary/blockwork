@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blockwork – simple 3D design in your browser</title>
+  <title>Blockwork 3D Design · Lake Forest Library</title>
   <meta name="description" content="A free, open-source, beginner-friendly 3D design app. Combine shapes and holes, then export STL for 3D printing.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 29 9v14L16 30 3 23V9z' fill='%231e88e5'/><path d='M16 16 29 9M16 16 3 9M16 16v14' stroke='white' stroke-width='2' fill='none'/></svg>">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
   {
@@ -22,8 +22,9 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 2 29 9v14L16 30 3 23V9z" fill="#1e88e5"/><path d="M16 16 29 9M16 16 3 9M16 16v14" stroke="#fff" stroke-width="2" fill="none"/></svg>
-      <span>Blockwork</span>
+      <img class="brand-logo" src="assets/lake-forest-library-logo.png" alt="Lake Forest Library" width="112" height="40">
+      <span class="brand-divider" aria-hidden="true"></span>
+      <span class="brand-app"><b>Blockwork</b><small>3D Design Studio</small></span>
     </div>
     <input id="doc-name" class="doc-name" value="Untitled design" aria-label="Design name" spellcheck="false">
 
@@ -62,8 +63,10 @@
         <button data-mode="scale" title="Resize handles (R)">Resize</button>
       </div>
       <div class="tool-group">
-        <label class="snap" title="Grid snap">Snap
-          <select id="snap">
+        <label class="snap-control" title="Snap: how far shapes jump when you drag, nudge or resize them. Pick Off to move freely.">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 5h14M1 11h14M5 1v14M11 1v14" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>
+          <span>Snap</span>
+          <select id="snap" aria-label="Snap size">
             <option value="0">Off</option>
             <option value="0.1">0.1 mm</option>
             <option value="0.5">0.5 mm</option>
@@ -187,6 +190,8 @@
           <li><b>Scribble</b> lets you draw a shape by hand; it becomes a 3D piece.</li>
           <li><b>Ruler</b>: click two points to measure. Points snap to corners and the grid.</li>
           <li>Gears, cylinders, polygons, stars and tubes have settings (teeth, sides…) in the panel.</li>
+          <li><b>Text</b>: type a message (Enter for a new line) and pick a font from the list.</li>
+          <li><b>Edges</b>: boxes, cylinders, text and other flat shapes can have <b>rounded</b> or <b>chamfered</b> edges in exact millimetres.</li>
           <li><b>Import</b> STL, OBJ or SVG files, or drag them onto the workplane. SVG drawings become flat pieces; change H to make them thicker.</li>
           <li><b>Save / Export → STL or OBJ</b> for 3D printing or other 3D apps (Z is up, units are mm).</li>
         </ul>
