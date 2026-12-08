@@ -15,7 +15,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { combine } from './csg.js';
 import { maskToShapes } from './scribble.js';
-import { assets } from './assets.js';
+import { assets, unpackMask } from './assets.js';
 import qrcode from './vendor/qrcode.js';
 
 const V2 = (x, y) => new THREE.Vector2(x, y);
@@ -201,6 +201,44 @@ export function toBraille(text) {
 export const brailleUnicode = (text) => toBraille(text)
   .map((cells) => cells.map((dots) => String.fromCharCode(0x2800 + dots.reduce((m, d) => m | (1 << (d - 1)), 0))).join(''))
   .join('\n');
+
+// ---------------------------------------------------------------- distance map
+/** For every pixel, the distance (in pixels) to the nearest filled pixel (exact, Felzenszwalb & Huttenlocher). */
+export function distanceMap(mask, w, h) {
+  const INF = 1e20;
+  const f = new Float64Array(Math.max(w, h));
+  const d = new Float64Array(Math.max(w, h));
+  const v = new Int32Array(Math.max(w, h));
+  const z = new Float64Array(Math.max(w, h) + 1);
+  const grid = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) grid[i] = mask[i] ? 0 : INF;
+  const pass = (n) => {
+    let k = 0;
+    v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+  };
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) f[y] = grid[y * w + x]; pass(h); for (let y = 0; y < h; y++) grid[y * w + x] = d[y]; }
+  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = grid[y * w + x]; pass(w); for (let x = 0; x < w; x++) grid[y * w + x] = Math.sqrt(d[x]); }
+  return grid;
+}
+
+/** Extrude traced pixel outlines (y down) to a height, `mm` millimetres per pixel, centred on the grid. */
+function extrudeMask(mask, w, h, mm, height, y0 = 0) {
+  const shapes = maskToShapes(mask, w, h, { tolerance: 0.5 }).map((sh) => {
+    const pts = (flatPts) => { const out = []; for (let i = 0; i < flatPts.length; i += 2) out.push(V2((flatPts[i] - w / 2) * mm, -(flatPts[i + 1] - h / 2) * mm)); return out; };
+    const s = new THREE.Shape(pts(sh.outer));
+    s.holes = (sh.holes ?? []).map((hh) => new THREE.Path(pts(hh)));
+    return s;
+  });
+  if (!shapes.length) return null;
+  return new THREE.ExtrudeGeometry(shapes, { depth: height, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, y0, 0);
+}
 
 // ---------------------------------------------------------------- the shapes
 export function extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SIDES }) {
@@ -711,6 +749,39 @@ export function extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SIDES }) {
       const raised = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, Math.max(plate - 0.01, 0), 0);
       if (plate <= 0) return raised;
       return merge([new THREE.BoxGeometry(N * m, plate, N * m).translate(0, plate / 2, 0), raised]);
+    },
+  });
+  add('cutter', { label: 'Cookie cutter', cat: 'maker', size: [60, 15, 60], color: '#ef5350', special: 'cutter', fixedSize: true,
+    params: { size: 100, height: 15, blade: 1, rim: 5, rimThickness: 2 },
+    spec: [
+      { key: 'size', label: 'Size %', type: 'number', min: 20, max: 400, step: 5 },
+      { key: 'height', label: 'Cutting depth (mm)', type: 'number', min: 4, max: 40, step: 0.5 },
+      { key: 'blade', label: 'Blade wall (mm)', type: 'number', min: 0.6, max: 4, step: 0.1 },
+      { key: 'rim', label: 'Rim width (mm)', type: 'number', min: 0, max: 15, step: 0.5 },
+      { key: 'rimThickness', label: 'Rim thickness (mm)', type: 'number', min: 0.6, max: 6, step: 0.1 },
+      { key: '_note', type: 'note', text: () => 'Prints rim-down with no supports. Use a food-safe filament (e.g. PLA), keep cutters for dry dough, and wash by hand.' },
+    ] }, {
+    build: (p) => {
+      const a = assets.get(p.asset);
+      if (!a) return new THREE.BoxGeometry(1, 1, 1);
+      const mm = a.mmPerPx * num(p.size, 20, 400, 100) / 100;
+      const blade = num(p.blade, 0.6, 4, 1), rim = num(p.rim, 0, 15, 5);
+      const height = num(p.height, 4, 40, 15), rimT = Math.min(num(p.rimThickness, 0.6, 6, 2), height);
+      const bladePx = blade / mm, rimPx = (blade + rim) / mm;
+      const pad = Math.ceil(rimPx) + 3;
+      const W = a.w + pad * 2, H = a.h + pad * 2;
+      const src = unpackMask(a.data, a.w * a.h);
+      const mask = new Uint8Array(W * H);
+      for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) mask[(y + pad) * W + x + pad] = src[y * a.w + x];
+      const dist = distanceMap(mask, W, H);
+      const wall = new Uint8Array(W * H), flange = new Uint8Array(W * H);
+      for (let i = 0; i < W * H; i++) {
+        const d = dist[i];
+        if (d > 0 && d <= bladePx) wall[i] = 1;
+        else if (d > bladePx && d <= rimPx) flange[i] = 1;
+      }
+      const parts = [extrudeMask(wall, W, H, mm, height), rim > 0 ? extrudeMask(flange, W, H, mm, rimT) : null].filter(Boolean);
+      return parts.length ? merge(parts) : new THREE.BoxGeometry(1, 1, 1);
     },
   });
   add('litho', { label: 'Lithophane', cat: 'maker', size: [100, 3, 75], color: '#f5f5f5', special: 'litho', hidden: false,

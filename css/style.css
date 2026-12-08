@@ -269,3 +269,38 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .note-box.braille-preview { font-size: 22px; line-height: 1.3; letter-spacing: 2px; color: var(--text); background: #fff; border: 1px dashed var(--line); white-space: pre-wrap; word-break: break-all; }
 .note-box:empty { display: none; }
 fieldset input:disabled { background: var(--bg); color: var(--muted); }
+
+
+/* ---------- makers (bead pattern, paper model) ---------- */
+.craft { border: 0; border-radius: 14px; padding: 18px 20px; width: min(1100px, 96vw); max-height: 94vh; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: none; flex-direction: column; }
+.craft[open] { display: flex; }
+.craft::backdrop { background: rgba(20, 30, 40, .4); }
+.craft-head h2 { margin: 0 0 2px; color: var(--accent); }
+.craft-body { display: grid; grid-template-columns: 250px 1fr; gap: 16px; margin: 14px 0; min-height: 0; flex: 1; overflow: hidden; }
+.craft-controls { display: flex; flex-direction: column; gap: 12px; font-size: 13px; overflow-y: auto; }
+.craft-controls label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.craft-controls label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.craft-controls select { font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.craft-controls b { color: var(--text); font-size: 12px; }
+.craft-controls .small { font-size: 12px; line-height: 1.45; margin: 0; }
+.craft-error { color: #b3261e; background: #fdecea; border-radius: 6px; padding: 8px; font-size: 12px; margin: 0; }
+.craft-error[hidden] { display: none; }
+.craft-preview { overflow: auto; background: var(--bg); border-radius: 8px; padding: 10px; min-height: 300px; max-height: 70vh; }
+.craft-preview canvas { display: block; margin: 0 auto; max-width: none; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.craft-preview.pages { display: flex; flex-wrap: wrap; gap: 14px; align-content: flex-start; }
+.craft-preview.pages figure { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+.craft-preview.pages svg { width: 300px; height: auto; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.18); display: block; }
+.craft-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.craft-foot .muted { margin-right: auto; font-size: 12px; }
+.bead-legend h3 { font-size: 13px; margin: 4px 0 6px; color: var(--text); }
+.bead-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); padding: 2px 0; }
+.bead-row b { margin-left: auto; font-size: 13px; }
+.bead-row.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; font-weight: 600; }
+.bead-dot { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
+.print-only { display: none; }
+.print-page { font-family: system-ui, sans-serif; color: #000; }
+.print-page h1 { font-size: 18px; margin: 0 0 4px; }
+.print-page p { font-size: 11px; margin: 0 0 8px; }
+.print-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; margin-top: 8px; }
+.print-legend .pl i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; border: 1px solid #0003; }
+@media (max-width: 800px) { .craft-body { grid-template-columns: 1fr; } }

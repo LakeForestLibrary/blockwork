@@ -46,6 +46,20 @@ export function decodeMesh(b64) {
   return g;
 }
 
+/** A black-and-white mask (one byte per pixel, 0/1) packed 8 pixels per byte. */
+export function packMask(mask) {
+  const bytes = new Uint8Array(Math.ceil(mask.length / 8));
+  for (let i = 0; i < mask.length; i++) if (mask[i]) bytes[i >> 3] |= 1 << (i & 7);
+  return bytesToBase64(bytes);
+}
+
+export function unpackMask(b64, count) {
+  const bytes = base64ToBytes(b64);
+  const mask = new Uint8Array(count);
+  for (let i = 0; i < count; i++) mask[i] = (bytes[i >> 3] >> (i & 7)) & 1;
+  return mask;
+}
+
 /** The assets used by a list of saved objects (including inside groups). */
 export function assetsUsedBy(objects) {
   const ids = new Set([...JSON.stringify(objects).matchAll(/"asset":"([^"]+)"/g)].map((m) => m[1]));
@@ -56,6 +70,6 @@ export function assetsUsedBy(objects) {
 
 export function registerAssets(map) {
   for (const [id, a] of Object.entries(map ?? {})) {
-    if (a && ['mesh', 'shapes', 'image'].includes(a.kind) && a.data) assets.set(id, a);
+    if (a && ['mesh', 'shapes', 'image', 'mask'].includes(a.kind) && a.data) assets.set(id, a);
   }
 }

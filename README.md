@@ -26,6 +26,10 @@ There is no build step and no server code. It's three static files plus a few li
 - Mirror, drop-to-workplane, duplicate, copy/paste, multi-select
 - Undo / redo
 - Autosaves in the browser; **Save / Open** design files (`.blockwork.json`)
+- **Make menu**, for things you can make without a 3D printer too:
+  - **Cookie cutter**: turns the selected shapes (or a quick drawing) into a cutter with a thin cutting wall and a flat rim. Size, cutting depth, wall and rim are adjustable.
+  - **Bead pattern**: your design seen from above as a fuse-bead pattern, with bead counts per colour, pegboard squares, and printing or downloading as a picture
+  - **Paper model**: unfolds flat-sided shapes into pieces to print, cut out, fold and glue, with numbered glue tabs, on US Letter or A4. Print or save it as a PDF, or download SVG for cutting machines.
 - **Import** STL, OBJ and SVG files with the Import button or by dragging them onto the workplane. Imported models can be moved, resized, grouped with holes and exported like any other shape, and they are saved inside your project file.
 - **Save / Export** menu: save the project (`.json`), export **STL** (for slicers like Cura, PrusaSlicer, Bambu Studio) or **OBJ** (for Blender and other 3D apps), all Z-up in mm, or a PNG picture. Tick *Only the selected shapes* to export part of a design.
 - Keyboard shortcuts (press `?` in the app)
@@ -88,7 +92,8 @@ js/scribble.js    the drawing dialog and the code that traces drawings into outl
 js/importers.js   reading STL, OBJ and SVG files
 js/assets.js      storage for imported models inside projects
 js/fonts.js       the font list for the Text shape
-js/shapelib.js    the extended shape collection (symbols, mechanical parts, Braille, QR, lithophane…)
+js/shapelib.js    the extended shape collection (symbols, mechanical parts, Braille, QR, lithophane, cookie cutter…)
+js/crafts.js      the Make menu: cookie cutters, bead patterns and paper models
 js/vendor/qrcode.js  QR code generator by Kazuhiko Arase (MIT)
 fonts/            bundled open-licence fonts (each with its licence file)
 assets/           the Lake Forest Library logo and the site icon
@@ -124,6 +129,13 @@ The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/f
 - **QR codes** are raised on a plate. Print the code in a contrasting colour, or pause the print at the plate height and swap filament, so phones can scan it.
 - **Lithophanes**: click *Lithophane* or import a photo (PNG, JPG…). The picture is reduced to at most 240 pixels across to keep it quick. Print it standing up, about 3 mm thick, and hold it in front of a light.
 - **Speed**: simple shapes are as light as before. Threads, lithophanes and long text are detailed, so grouping them can take a few seconds on older computers, and the app says so when that happens. Palette pictures are drawn only when you scroll to them.
+
+### About the Make menu
+
+- The makers use the **selected** shapes, or the whole design if nothing is selected. Holes that aren't grouped are ignored.
+- **Cookie cutters** follow the outline seen from above, so a group with a hole cut through it gives a cutter for the inside edge too. The cutting wall is 1 mm and 15 mm deep by default, with a 5 mm rim. They print rim-down with no supports. Use a food-safe filament, keep them for dry dough, and wash by hand.
+- **Bead patterns** match each colour to the nearest common fuse-bead colour (generic names, not a specific brand). Standard beads are 5 mm and mini beads 2.6 mm. Square pegboards are 29 × 29.
+- **Paper models** work best with flat-sided shapes: boxes, prisms, pyramids, dice, gems, and cylinders with 6–24 sides. Very curved or detailed shapes (spheres, rounded edges, long text) have too many faces and are refused with a tip. Pieces are laid out so nothing overlaps; matching numbers show which edges glue together. Use card stock (160–220 g/m²) and score the dashed lines before folding.
 
 ### About the gear
 

@@ -10,6 +10,7 @@ import { combine, bakeGeometry } from './csg.js';
 import { openScribble, MM_PER_PX } from './scribble.js';
 import { assetsUsedBy, registerAssets } from './assets.js';
 import { importFile, IMPORT_TYPES } from './importers.js';
+import { cutterFromObjects, openBeadPattern, openPaperCraft } from './crafts.js';
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
 
 // Fast picking on big imported models.
@@ -769,6 +770,59 @@ function scaleRulerDots() {
   for (const d of dots) d.scale.setScalar(camera.position.distanceTo(d.position) * 0.004);
 }
 
+// ---------------------------------------------------------------- makers: cookie cutters, bead patterns, paper models
+function toggleMenu(sel) {
+  const menu = $(sel);
+  const open = menu.hidden;
+  for (const m of $$('.menu')) m.hidden = true;
+  menu.hidden = !open;
+  return menu;
+}
+
+/** The shapes a maker should use: the selection, or everything if nothing is selected. */
+const makerObjects = () => (selection.size ? [...selection] : world.children).filter((o) => !o.userData.hole);
+
+async function makeCutter() {
+  let objs = [...selection].filter((o) => !o.userData.hole);
+  let temp = null;
+  if (!objs.length) {
+    // Nothing selected: draw the outline instead.
+    toast('Draw the outline for your cookie cutter');
+    const params = await openScribble();
+    if (!params) return;
+    const n = buildShapeGeometry('scribble', params).natural;
+    temp = new THREE.Mesh(buildShapeGeometry('scribble', params).geometry);
+    temp.scale.set(n.x * MM_PER_PX, 5, n.z * MM_PER_PX);
+    temp.userData = { color: '#000', hole: false };
+    temp.updateMatrixWorld();
+    objs = [temp];
+  }
+  const res = cutterFromObjects(objs, $('#doc-name').value);
+  if (!res) { toast('Nothing to make a cutter from'); return; }
+  const def = SHAPES.cutter;
+  const params = { ...structuredClone(def.params), ...res.params };
+  const size = buildShapeGeometry('cutter', params).natural.clone();
+  // Put it next to the original shapes (or in the middle when it came from a drawing).
+  const pos = temp
+    ? V(0, size.y / 2, 0)
+    : V(snap(res.box.max.x + 10 + size.x / 2), size.y / 2, snap((res.box.min.z + res.box.max.z) / 2));
+  const matrix = new THREE.Matrix4().compose(pos, new THREE.Quaternion(), size).toArray();
+  const o = makeObject({ type: 'cutter', color: def.color, hole: false, params, matrix });
+  world.add(o);
+  select([o]);
+  commit();
+  views.focus();
+  toast(`Cookie cutter added: ${fmt(size.x)} × ${fmt(size.z)} mm. Change its size and wall in the panel.`);
+}
+
+function openMaker(kind) {
+  const objs = makerObjects();
+  const name = $('#doc-name').value || 'design';
+  const used = selection.size ? `${objs.length} selected shape${objs.length === 1 ? '' : 's'}` : 'whole design';
+  const problem = kind === 'beads' ? openBeadPattern(objs, name, used) : openPaperCraft(objs, name, used);
+  if (problem) toast(problem);
+}
+
 // ---------------------------------------------------------------- files
 function newDesign() {
   if (world.children.length && !confirm('Start a new design? Anything you have not saved to a file will be cleared.')) return;
@@ -1193,8 +1247,7 @@ const actions = {
   import: () => $('#import-input').click(),
   save: saveDesign,
   'export-menu': () => {
-    const menu = $('#export-menu');
-    menu.hidden = !menu.hidden;
+    const menu = toggleMenu('#export-menu');
     if (!menu.hidden) {
       const box = $('#export-selected-only');
       box.disabled = !selection.size;
@@ -1215,11 +1268,16 @@ const actions = {
   'mirror-z': () => mirror('y'),
   drop: dropToPlane,
   ruler: () => setRuler(!ruler.active),
+  'make-menu': () => toggleMenu('#make-menu'),
+  'make-cutter': () => makeCutter(),
+  'make-beads': () => openMaker('beads'),
+  'make-paper': () => openMaker('paper'),
 };
 
 document.addEventListener('click', (e) => {
   const actionBtn = e.target.closest('[data-action]');
-  if (!e.target.closest('.menu-wrap') || (actionBtn && actionBtn.dataset.action !== 'export-menu')) $('#export-menu').hidden = true;
+  const keepOpen = e.target.closest('.menu-wrap') && !(actionBtn && !actionBtn.dataset.action.endsWith('-menu'));
+  if (!keepOpen) for (const m of $$('.menu')) m.hidden = true;
   if (actionBtn) actions[actionBtn.dataset.action]?.();
   const modeBtn = e.target.closest('[data-mode]');
   if (modeBtn) setMode(modeBtn.dataset.mode);
@@ -1286,13 +1344,16 @@ const KEYWORDS = {
   roundedRect: 'plate tile', roundedPolygon: 'hexagon plate tile', crescent: 'moon', lightning: 'bolt flash', check: 'tick yes',
   plus: 'cross add first aid', speech: 'talk chat comic', badge: 'seal medal rosette award', puzzle: 'jigsaw', rack: 'gear linear',
   pegHole: 'socket', snapClip: 'clip hook cantilever latch', hinge: 'door lid', pipeElbow: 'tube bend', pipeTee: 'tube joint t',
-  capsule: 'pill', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
+  capsule: 'pill', cutter: 'cookie biscuit baking dough cutter', beads: 'perler hama fuse iron pixel pattern', paper: 'papercraft net fold cut card pepakura unfold', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
   octahedron: 'd8 dice', dodecahedron: 'd12 dice', icosahedron: 'd20 dice', polygon: 'hexagon prism', text: 'letters words name',
   scribble: 'draw sketch freehand', roof: 'triangle prism house', roundRoof: 'half cylinder arch', ring: 'washer donut',
 };
 const ICONS = {
   scribble: '<path d="M8 34c6-14 10-22 14-18s-6 16 0 18 10-20 16-16-4 14 2 14" fill="none" stroke="#8e24aa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>',
   litho: '<rect x="7" y="9" width="34" height="30" rx="3" fill="#f5f5f5" stroke="#9e9e9e" stroke-width="2"/><circle cx="17" cy="19" r="4" fill="#ffcc80"/><path d="M9 36l11-11 7 7 5-5 7 9z" fill="#78909c"/>',
+  cutter: '<path d="M24 41C10 31 6 23 6 16c0-6 5-10 10-10 4 0 7 2 8 5 1-3 4-5 8-5 5 0 10 4 10 10 0 7-4 15-18 25z" fill="none" stroke="#ef5350" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 35C14 28 11 22 11 17c0-3 3-6 6-6 3 0 5 2 7 5 2-3 4-5 7-5 3 0 6 3 6 6 0 5-3 11-13 18z" fill="#f8bbd0" opacity=".6"/>',
+  beads: '<g stroke="rgba(0,0,0,.25)">' + [[8, 8, '#d7262e'], [20, 8, '#f6d42a'], [32, 8, '#2e9a48'], [8, 20, '#2156b8'], [20, 20, '#f4f4f2'], [32, 20, '#d7262e'], [8, 32, '#f6d42a'], [20, 32, '#2e9a48'], [32, 32, '#2156b8']].map(([x, y, c]) => `<circle cx="${x + 4}" cy="${y + 4}" r="5" fill="${c}"/><circle cx="${x + 4}" cy="${y + 4}" r="1.8" fill="#fff"/>`).join('') + '</g>',
+  paper: '<path d="M16 6h16v12h12v16H32v12H16V34H4V18h12z" fill="#fff" stroke="#1a483d" stroke-width="1.6"/><path d="M16 18h16v16H16zM16 18v16M32 18v16" fill="#e2ede9" stroke="#1a483d" stroke-width="1" stroke-dasharray="2 1.5"/>',
 };
 
 const sectionEls = new Map();
@@ -1313,11 +1374,21 @@ for (const [cat, title] of CATEGORIES) {
     b.draggable = !def.special;
     b.dataset.shape = key;
     b.dataset.search = `${def.label} ${key} ${title} ${KEYWORDS[key] ?? ''}`.toLowerCase();
-    b.title = def.special === 'scribble' ? 'Draw your own shape'
-      : def.special === 'litho' ? 'Turn a photo into a lithophane'
-        : `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
+    b.title = {
+      scribble: 'Draw your own shape',
+      litho: 'Turn a photo into a lithophane',
+      cutter: 'Turn the selected shapes (or a drawing) into a cookie cutter',
+      beads: 'Make a fuse-bead pattern from your design',
+      paper: 'Unfold your design into a paper model to print, cut and fold',
+    }[def.special] ?? `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
     b.innerHTML = `<span class="ph"></span><span>${def.label}</span>`;
-    b.addEventListener('click', () => (def.special === 'litho' ? $('#litho-input').click() : addShape(key)));
+    b.addEventListener('click', () => {
+      if (def.special === 'litho') $('#litho-input').click();
+      else if (def.special === 'cutter') makeCutter();
+      else if (def.special === 'beads') openMaker('beads');
+      else if (def.special === 'paper') openMaker('paper');
+      else addShape(key);
+    });
     b.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/plain', key);
       e.dataTransfer.effectAllowed = 'copy';
