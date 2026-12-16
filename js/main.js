@@ -876,7 +876,7 @@ async function insertLandmark() {
   select(added);
   commit();
   views.focus();
-  toast('Lake Forest Library added: 70 pieces, all selected so you can move them together. Group them to make one piece.');
+  toast(`Lake Forest Library added: ${added.length} pieces, all selected so you can move them together. Group them to make one piece.`);
 }
 
 function openShow(kind) {
@@ -1343,6 +1343,7 @@ const actions = {
   drop: dropToPlane,
   ruler: () => setRuler(!ruler.active),
   'make-menu': () => toggleMenu('#make-menu'),
+  'select-all': () => { select(world.children); if (!world.children.length) toast('There are no shapes to select yet'); },
   'make-cutter': () => makeFromOutline('cutter'),
   'make-stamp': () => makeFromOutline('stamp'),
   'make-loop': () => addHangingLoop(),
@@ -1460,7 +1461,7 @@ for (const [cat, title] of CATEGORIES) {
       cutter: 'Turn the selected shapes (or a drawing) into a cookie cutter',
       stamp: 'Turn the selected shapes (or a drawing) into a stamp, mirrored automatically',
       loop: 'Add a hanging loop to the selected design',
-      landmark: 'Add a model of the Lake Forest Library building (70 pieces you can change)',
+      landmark: 'Add a model of the Lake Forest Library building (made of pieces you can change)',
     }[def.special] ?? `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
     b.innerHTML = `<span class="ph"></span><span>${def.label}</span>`;
     b.addEventListener('click', () => {

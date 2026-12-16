@@ -83,6 +83,7 @@ Then open http://localhost:8000. You need an internet connection, because the 3D
 | Draw a shape | Scribble in the Shapes panel |
 | Bring in a file | Import (STL, OBJ, SVG), or drag the file onto the workplane |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
+| Select everything | Select all button, or Ctrl+A |
 
 Coordinates follow the usual 3D-printing convention: X is left/right, Y is front/back, and Z is up. The workplane is 200 × 200 mm.
 
@@ -148,11 +149,11 @@ The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/f
 
 ### The Lake Forest Library model
 
-The **Lake Forest Library** button (Library & maker) adds a souvenir-scale model of the building, made of 70 ordinary Blockwork shapes that patrons can recolour, change or build on. It has the 1931 entry pavilion with its gable, stone corners and doorway; the brick drum, octagonal stone base with corner scrolls, and dome; the reading-room range with courtyards, walls and trees; the end wings; and the rear additions, all on a green base with the library's name.
+The **Lake Forest Library** button (Library & maker) adds a souvenir-scale model of the building, made of 117 ordinary Blockwork shapes that patrons can recolour, change or build on. It has the 1931 entry pavilion with its gable, stone corners and doorway; the brick drum, octagonal stone base with corner scrolls, and dome; the reading-room range with walled courtyards and their tables and chairs; the entrance patio with bistro sets; stone benches; the end wings; and the rear additions, all on a green base with the library's name.
 
 - Footprint and layout come from the existing floor plan in the 2025 *1931 Historic Rooms Revitalization* presentation (Vinci Hamp Architects), using the rotunda (about 31 ft across) as the ruler. Heights are estimated from photos. It's a recognisable landmark model, not an architectural survey.
-- Scale: 1 ft = 0.8 mm (about 1:380). The model is 168 × 138 mm and 46 mm tall, so it fits most printers. It doesn't need grouping before printing; slicers join touching parts.
-- It prints best in one colour (or paint it afterwards). The trees and dome need supports or can be deleted. The project file is `assets/lake-forest-library.blockwork.json`.
+- Scale: 1 ft = 0.8 mm (about 1:380). The model is 168 × 148 mm and 46 mm tall, so it fits most printers. It doesn't need grouping before printing; slicers join touching parts.
+- It prints best in one colour (or paint it afterwards). The dome needs supports. The tables and chairs are a little larger than true scale so they print, but they're still small: print with a 0.4 mm nozzle or finer, or delete them. The project file is `assets/lake-forest-library.blockwork.json`.
 
 ### About the gear
 

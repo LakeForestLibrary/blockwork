@@ -324,3 +324,8 @@ body.view-mode .topbar, body.view-mode .sidebar, body.view-mode #empty-hint, bod
 body.view-mode .layout { flex-direction: row; }
 body.view-mode .view-buttons [data-view="focus"] { display: none; }
 @media (max-width: 500px) { .view-banner img { display: none; } }
+
+/* bigger, labelled Home button */
+.view-buttons .home-button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 8px 5px; color: var(--accent); }
+.view-buttons .home-button span { font-size: 11px; font-weight: 600; line-height: 1; }
+.view-buttons .home-button svg { display: block; }

@@ -68,6 +68,7 @@
         <button data-action="redo" title="Redo (Ctrl+Y)">↷</button>
       </div>
       <div class="tool-group">
+        <button data-action="select-all" title="Select every shape in the design (Ctrl+A)">Select all</button>
         <button data-action="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
         <button data-action="delete" title="Delete (Del)">Delete</button>
         <button data-action="group" title="Group (Ctrl+G): merge shapes and cut holes">Group</button>
@@ -109,7 +110,10 @@
     <section class="stage">
       <div id="viewport" class="viewport"></div>
       <div class="view-buttons" aria-label="Camera">
-        <button data-view="home" title="Fit everything (Home)">⌂</button>
+        <button data-view="home" class="home-button" title="Home: show the whole design (Home key)" aria-label="Home: show the whole design">
+          <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 10v9.5h4.5v-5.5h4v5.5h4.5V10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
+          <span>Home</span>
+        </button>
         <button data-view="focus" title="Zoom to selection (F)">⊙</button>
         <button data-view="top" title="Top view">Top</button>
         <button data-view="front" title="Front view">Front</button>
