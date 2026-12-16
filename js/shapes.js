@@ -337,6 +337,9 @@ for (const [key, x] of Object.entries(extraShapes({ EDGE_SPEC, EDGE_DEFAULTS, SI
   if (x.build) builders[key] = x.build;
 }
 
+// A ready-made model of the library building, loaded from assets/ (see main.js).
+SHAPES.lflModel = { label: 'Lake Forest Library', cat: 'maker', size: [0, 0, 0], special: 'landmark' };
+
 // A palette button that adds a hanging loop to the selection (see main.js).
 SHAPES.hangLoop = { label: 'Hanging loop', cat: 'ornaments', size: [0, 0, 0], special: 'loop' };
 

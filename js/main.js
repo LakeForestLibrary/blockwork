@@ -853,6 +853,32 @@ function addHangingLoop() {
   toast('Hanging loop added and joined on. Ungroup if you want to move it.');
 }
 
+/** Add the Lake Forest Library building model (from assets/) to the design, all selected so it moves as one. */
+async function insertLandmark() {
+  let design;
+  try {
+    design = await (await fetch(new URL('../assets/lake-forest-library.blockwork.json', import.meta.url))).json();
+  } catch (err) {
+    console.error(err);
+    toast('The library model could not be loaded. (It needs the app to be on a web address, like GitHub Pages.)');
+    return;
+  }
+  const p = placementPoint();
+  const shift = new THREE.Matrix4().makeTranslation(snap(p.x), 0, snap(p.z));
+  const added = design.objects.map((s) => {
+    const copy = structuredClone(s);
+    delete copy.id;
+    copy.matrix = shift.clone().multiply(new THREE.Matrix4().fromArray(copy.matrix)).toArray();
+    const o = makeObject(copy);
+    world.add(o);
+    return o;
+  });
+  select(added);
+  commit();
+  views.focus();
+  toast('Lake Forest Library added: 70 pieces, all selected so you can move them together. Group them to make one piece.');
+}
+
 function openShow(kind) {
   const objs = makerObjects();
   let problem = null;
@@ -1397,7 +1423,7 @@ const KEYWORDS = {
   roundedRect: 'plate tile', roundedPolygon: 'hexagon plate tile', crescent: 'moon', lightning: 'bolt flash', check: 'tick yes',
   plus: 'cross add first aid', speech: 'talk chat comic', badge: 'seal medal rosette award', puzzle: 'jigsaw', rack: 'gear linear',
   pegHole: 'socket', snapClip: 'clip hook cantilever latch', hinge: 'door lid', pipeElbow: 'tube bend', pipeTee: 'tube joint t',
-  capsule: 'pill', cutter: 'cookie biscuit baking dough cutter', stamp: 'rubber ink print mirror', hangLoop: 'ornament hook hang loop', ornBauble: 'christmas holiday ball', ornSnowflake: 'winter christmas', ornTree: 'christmas holiday', ornBell: 'christmas holiday', ornGingerbread: 'christmas cookie', ornSnowman: 'winter', ornEgg: 'easter spring', ornFlower: 'spring mothers day', ornPumpkin: 'halloween autumn fall thanksgiving', ornLeaf: 'autumn fall', ornSun: 'summer', ornHeart: 'valentine love', ornStar: 'christmas holiday', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
+  capsule: 'pill', cutter: 'cookie biscuit baking dough cutter', stamp: 'rubber ink print mirror', lflModel: 'landmark building dome model lake forest library souvenir', hangLoop: 'ornament hook hang loop', ornBauble: 'christmas holiday ball', ornSnowflake: 'winter christmas', ornTree: 'christmas holiday', ornBell: 'christmas holiday', ornGingerbread: 'christmas cookie', ornSnowman: 'winter', ornEgg: 'easter spring', ornFlower: 'spring mothers day', ornPumpkin: 'halloween autumn fall thanksgiving', ornLeaf: 'autumn fall', ornSun: 'summer', ornHeart: 'valentine love', ornStar: 'christmas holiday', paraboloid: 'dome bullet nose', frustum: 'truncated cone pyramid', tetrahedron: 'd4 dice triangle',
   octahedron: 'd8 dice', dodecahedron: 'd12 dice', icosahedron: 'd20 dice', polygon: 'hexagon prism', text: 'letters words name',
   scribble: 'draw sketch freehand', roof: 'triangle prism house', roundRoof: 'half cylinder arch', ring: 'washer donut',
 };
@@ -1406,6 +1432,7 @@ const ICONS = {
   litho: '<rect x="7" y="9" width="34" height="30" rx="3" fill="#f5f5f5" stroke="#9e9e9e" stroke-width="2"/><circle cx="17" cy="19" r="4" fill="#ffcc80"/><path d="M9 36l11-11 7 7 5-5 7 9z" fill="#78909c"/>',
   cutter: '<path d="M24 41C10 31 6 23 6 16c0-6 5-10 10-10 4 0 7 2 8 5 1-3 4-5 8-5 5 0 10 4 10 10 0 7-4 15-18 25z" fill="none" stroke="#ef5350" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 35C14 28 11 22 11 17c0-3 3-6 6-6 3 0 5 2 7 5 2-3 4-5 7-5 3 0 6 3 6 6 0 5-3 11-13 18z" fill="#f8bbd0" opacity=".6"/>',
   stamp: '<rect x="8" y="22" width="32" height="14" rx="3" fill="#8d6e63"/><rect x="18" y="8" width="12" height="16" rx="5" fill="#6d4c41"/><path d="M12 40h24" stroke="#e53935" stroke-width="4" stroke-linecap="round"/>',
+  landmark: '<rect x="4" y="36" width="40" height="6" rx="2" fill="#1a483d"/><rect x="5" y="22" width="38" height="14" fill="#9a6b57"/><path d="M4 23l20-3 20 3z" fill="#5d6870"/><rect x="16" y="14" width="16" height="22" fill="#9a6b57"/><path d="M15 22l9-7 9 7z" fill="#9a6b57" stroke="#d9cdb4" stroke-width="1"/><rect x="15" y="12" width="18" height="2.5" fill="#d9cdb4"/><path d="M17 12a7 6 0 0 1 14 0z" fill="#b9c2c7"/><rect x="22" y="29" width="4" height="7" fill="#2f2a26"/>',
   loop: '<circle cx="24" cy="12" r="7" fill="none" stroke="#1a483d" stroke-width="3.5"/><path d="M24 19c-11 0-15 7-15 14 0 6 7 9 15 9s15-3 15-9c0-7-4-14-15-14z" fill="#c62828"/>',
 };
 
@@ -1433,6 +1460,7 @@ for (const [cat, title] of CATEGORIES) {
       cutter: 'Turn the selected shapes (or a drawing) into a cookie cutter',
       stamp: 'Turn the selected shapes (or a drawing) into a stamp, mirrored automatically',
       loop: 'Add a hanging loop to the selected design',
+      landmark: 'Add a model of the Lake Forest Library building (70 pieces you can change)',
     }[def.special] ?? `Add ${def.label.toLowerCase()} (click, or drag onto the workplane)`;
     b.innerHTML = `<span class="ph"></span><span>${def.label}</span>`;
     b.addEventListener('click', () => {
@@ -1440,6 +1468,7 @@ for (const [cat, title] of CATEGORIES) {
       else if (def.special === 'cutter') makeFromOutline('cutter');
       else if (def.special === 'stamp') makeFromOutline('stamp');
       else if (def.special === 'loop') addHangingLoop();
+      else if (def.special === 'landmark') insertLandmark();
       else addShape(key);
     });
     b.addEventListener('dragstart', (e) => {

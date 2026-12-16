@@ -12,6 +12,7 @@ There is no build step and no server code. It's three static files plus a few li
   - **Text & drawing**: 3D text in 20 fonts, scribble
   - **Mechanical parts**: gear, rack gear, threaded bolt and nut, spring, hinge leaf, snap-fit hook, peg and peg hole, pipe elbow and T-joint, knob, stairs, honeycomb panel
   - **Library & maker**: keychain tag, bookmark, sign stand, bookend, **Braille** plate, **QR code**, **lithophane** (from a photo), **cookie cutter**, **stamp**
+  - **Lake Forest Library**: a ready-made model of the library building (see below)
   - **Ornaments**: 13 seasonal templates with hanging loops, plus a button that adds a loop to any design
   - **Holes**: box hole, cylinder hole, peg hole
 - **Text**: type a message (Enter for a new line), choose from 20 fonts (classic, bold, stencil, script and pixel styles) and set the line alignment
@@ -144,6 +145,14 @@ The logo is `assets/lake-forest-library-logo.png` and the site icon is `assets/f
 - **Coloring pages and blueprints** find the outlines and creases of the shapes and hide the lines that would be out of sight. Print them, or save them as a PDF from the print window, or download a picture.
 - **Turntable GIFs** can be small, medium or large, slow or fast, on a light, white, library-green or dark background.
 - **Phone previews** open on any phone once the app is on GitHub Pages (or another web address). A copy running only on your computer can't be reached by phones. Simple and medium designs fit in a QR code; very detailed ones give a link you can copy and email instead. Imported models, photos, cookie cutters and stamps are left out because they're too big to fit in a link. On the phone, people can spin and zoom the design, and **Edit a copy** opens it in the editor without touching anything they'd saved before.
+
+### The Lake Forest Library model
+
+The **Lake Forest Library** button (Library & maker) adds a souvenir-scale model of the building, made of 70 ordinary Blockwork shapes that patrons can recolour, change or build on. It has the 1931 entry pavilion with its gable, stone corners and doorway; the brick drum, octagonal stone base with corner scrolls, and dome; the reading-room range with courtyards, walls and trees; the end wings; and the rear additions, all on a green base with the library's name.
+
+- Footprint and layout come from the existing floor plan in the 2025 *1931 Historic Rooms Revitalization* presentation (Vinci Hamp Architects), using the rotunda (about 31 ft across) as the ruler. Heights are estimated from photos. It's a recognisable landmark model, not an architectural survey.
+- Scale: 1 ft = 0.8 mm (about 1:380). The model is 168 × 138 mm and 46 mm tall, so it fits most printers. It doesn't need grouping before printing; slicers join touching parts.
+- It prints best in one colour (or paint it afterwards). The trees and dome need supports or can be deleted. The project file is `assets/lake-forest-library.blockwork.json`.
 
 ### About the gear
 
